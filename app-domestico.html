@@ -7985,12 +7985,13 @@ const Tile = ({ icon, label, rgb, solid, onClick, badge, tag }) => {
   const c = rgb || '255,255,255';
   return (
     <button onClick={onClick} className="lg-tile" style={{
-      position:'relative', width:'100%', minWidth:0, aspectRatio:'1 / 0.88', borderRadius:22, padding:'10px 10px 11px',
+      // 28/11/2026 (Fede): botones más bajos y texto más grande, para que los 12 entren en la pantalla del celular.
+      position:'relative', width:'100%', minWidth:0, height:'clamp(86px, 23vw, 112px)', borderRadius:18, padding:'8px 10px 10px',
       display:'flex', flexDirection:'column', justifyContent:'space-between', alignItems:'stretch', textAlign:'left', cursor:'pointer', fontFamily:'inherit',
-      color: sv ? sv.tx : C.tx, fontSize:12.5, fontWeight:800, lineHeight:1.12, letterSpacing:'-0.02em',
+      color: sv ? sv.tx : C.tx, fontSize:'clamp(14px, 3.9vw, 17px)', fontWeight:800, lineHeight:1.1, letterSpacing:'-0.02em',
       background: tileFondo(c, sv), border: sv ? '1px solid rgba(255,255,255,0.42)' : `1px solid rgba(${c},0.30)`,
       backdropFilter:'blur(20px) saturate(180%)', WebkitBackdropFilter:'blur(20px) saturate(180%)', '--glow': sv ? sv.glow : c }}>
-      <span style={{ alignSelf:'flex-end' }}><TileIcono icon={icon} sv={sv} /></span>
+      <span style={{ alignSelf:'flex-end' }}><TileIcono icon={icon} sv={sv} size={28} /></span>
       <span>{label}</span>
       {tag && <span style={{ position:'absolute', top:9, left:9, fontSize:8.5, fontWeight:900, background:'#9fe3d4', color:'#0c2420', borderRadius:6, padding:'2px 6px' }}>{tag}</span>}
       {badge > 0 && <span style={{ position:'absolute', top:-6, left:-4, minWidth:22, height:22, borderRadius:11, background:'#e5484d', color:'#fff', fontSize:11.5, fontWeight:900, display:'flex', alignItems:'center', justifyContent:'center', padding:'0 6px', boxShadow:'0 0 0 2px #0A0F16' }}>{badge}</span>}

@@ -8705,12 +8705,29 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
               )}
             </div>
 
+            {/* 28/11/2026 (Fede): admin ve una sola grilla pareja de 3 columnas × 4 filas,
+                todos los botones del mismo tamaño, ordenados por uso. */}
+            {esAdmin(usuarioActual) ? (
+              <G cols={3} gap={10} style={{ marginBottom:14 }}>
+                <Tile icon="📋" label={<>Nueva<br/>PRE</>} solid="te" onClick={irPreNuevo} />
+                <Tile icon="📦" label={<>Nuevo<br/>DEF</>} solid="na" onClick={irDefNuevo} />
+                <Tile icon="🚚" label={<>Entregas de<br/>pedidos</>} rgb="251,191,36" badge={noLeidasEnt} onClick={()=>setEtapa('entregas')} />
+                <Tile icon="🧺" label={<>Consolidado<br/>del pedido</>} rgb="111,211,190" onClick={()=>setEtapa('consolidado')} />
+                <Tile icon="💰" label={<>Ventas y<br/>ganancia</>} rgb="250,204,21" badge={noLeidasVG} onClick={()=>setEtapa('ventas_ganancia')} />
+                <Tile icon="🏦" label="Tesorería" rgb="120,205,190" badge={tesPend} onClick={()=>setEtapa('tesoreria')} />
+                <Tile icon="📊" label={<>Liquida-<br/>ciones</>} rgb={RGB.az} onClick={()=>setEtapa('liquidaciones')} />
+                <Tile icon="🛵" label={<>Liquidación<br/>Flex</>} rgb={RGB.na} onClick={()=>setEtapa('liquidacion_flex')} />
+                <Tile icon="🔁" label={<>Asignar<br/>ventas</>} rgb="167,139,250" badge={pendAsig} onClick={()=>setEtapa('asignar_ventas')} />
+                <Tile icon="🏷️" label={<>Lista de<br/>precios</>} rgb="250,204,21" onClick={()=>setEtapa('lista_precios')} />
+                <Tile icon="📣" label="Marketing" rgb="244,114,182" onClick={()=>setEtapa('marketing')} />
+                <Tile icon="🧪" label={<>Fórmulas<br/>producción</>} rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />
+              </G>
+            ) : (<>
             <TileLbl>Ventas</TileLbl>
             <G cols={3} gap={10} style={{ marginBottom:14 }}>
               <Tile icon="📋" label={<>Nueva<br/>PRE</>} solid="te" onClick={irPreNuevo} />
               <Tile icon="📦" label={<>Nuevo<br/>DEF</>} solid="na" onClick={irDefNuevo} />
               <Tile icon="🧺" label={<>Consolidado<br/>del pedido</>} rgb="111,211,190" onClick={()=>setEtapa('consolidado')} />
-              {esAdmin(usuarioActual) && <Tile icon="💰" label={<>Ventas y<br/>ganancia</>} rgb="250,204,21" badge={noLeidasVG} onClick={()=>setEtapa('ventas_ganancia')} />}
               {esNegocio(usuarioActual) && <Tile icon="🧪" label={<>Fórmulas<br/>producción</>} rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />}
             </G>
 
@@ -8722,22 +8739,6 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
                 <Tile icon="🏷️" label={<>Lista de<br/>precios</>} rgb="250,204,21" onClick={()=>setEtapa('lista_precios')} />
               </G>
             </>)}
-
-            {esAdmin(usuarioActual) && (<>
-              <TileLbl>Administración</TileLbl>
-              <G cols={3} gap={10} style={{ marginBottom:10 }}>
-                <Tile icon="📊" label={<>Liquida-<br/>ciones</>} rgb={RGB.az} onClick={()=>setEtapa('liquidaciones')} />
-                <Tile icon="🛵" label={<>Liquidación<br/>Flex</>} rgb={RGB.na} onClick={()=>setEtapa('liquidacion_flex')} />
-                <Tile icon="🚚" label={<>Entregas de<br/>pedidos</>} rgb="251,191,36" badge={noLeidasEnt} onClick={()=>setEtapa('entregas')} />
-                <Tile icon="📣" label="Marketing" rgb="244,114,182" onClick={()=>setEtapa('marketing')} />
-                <Tile icon="🏦" label="Tesorería" rgb="120,205,190" badge={tesPend} onClick={()=>setEtapa('tesoreria')} />
-                <Tile icon="🔁" label={<>Asignar<br/>ventas</>} rgb="167,139,250" badge={pendAsig} onClick={()=>setEtapa('asignar_ventas')} />
-              </G>
-              {/* Fila finita, mitad y mitad (02/11/2026) */}
-              <G cols={2} gap={10} style={{ marginBottom:14 }}>
-                <TileAncho icon="🏷️" label="Lista de precios" rgb="250,204,21" onClick={()=>setEtapa('lista_precios')} />
-                <TileAncho icon="🧪" label="Fórmulas producción" rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />
-              </G>
             </>)}
           </div>
         )}

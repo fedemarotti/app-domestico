@@ -7713,6 +7713,260 @@ const TILE_SOL = {
   te: { bg:'linear-gradient(180deg,#BDEBE2 0%,#80CDBF 52%,#5EAE9F 100%)', tx:'#0c2420', glow:'120,205,190' },
 };
 const tileFondo = (rgb, sv) => sv ? sv.bg : `linear-gradient(160deg,rgba(${rgb},0.17) 0%,rgba(${rgb},0.05) 55%,rgba(255,255,255,0.03) 100%), rgba(150,190,210,0.07)`;
+// ═══════════════════════════════════════════════════════════════════════════════
+// CONSOLIDADO DEL PEDIDO (28/11/2026, Fede) — SOLO INFORMATIVO.
+// Lee PRE/DEF guardados y calcula cómo se arma el envío: solo baldes / balde + caja / solo cajas.
+// NO modifica ningún pedido, no escribe en Supabase ni cambia precios, envases o bultos.
+// Lugar en litros: pastas 1 kg ≈ 1 L; bidones de 5 L cuentan 5 L. Pesos: tabla de pastas Doméstico.
+// Los datos de peso/tamaño se irán ajustando con Fede (consultas a Nacho).
+// ═══════════════════════════════════════════════════════════════════════════════
+const CS_CFG = { B:20, C:26, tB:0.8, tC:0.25 };   // capacidad balde/caja en L y peso vacío en kg
+const CS_DIM = { Balde:'30 × 30 × 42 cm', Caja:'32 × 30 × 40 cm' };
+const CS_COL = { jabon:'#2f6fd6', suavizante:'#7cc8f0', detergente:'#f5cf2b', lavandina:'#ffffff', desodorante:'#f59bc4',
+  per:'#e8f3f8', deg:'#f5861f', man:'#b9e6a8', shs:'#3fae63', sht:'#f08cb6', qm:'#fbe0b0', pen:'#c8c3bd' };
+const CS_KG = {
+  jabon:      { 50:{ Inicial:5.1, Intermedia:5.6, Premium:6.1 }, 200:{ Inicial:20.4, Intermedia:22.4, Premium:24.4 } },
+  suavizante: { 50:{ Inicial:5.2, Intermedia:5.8, Premium:6.5 }, 200:{ Inicial:20.8, Intermedia:23.2, Premium:26 } },
+  detergente: { 50:{ Inicial:3.2, Intermedia:3.7, Premium:4.7 }, 200:{ Inicial:12.8, Intermedia:14.8, Premium:18.8 } },
+  lavandina:  { 50:0.5, 200:2 },
+  desodorante:{ 50:0.5, 200:2 },
+};
+const CS_FORMA = { jabon:{50:'bolsa',200:'bolsa'}, suavizante:{50:'bolsa',200:'bidonG'}, detergente:{50:'bolsa',200:'bolsa'}, lavandina:{50:'botella',200:'botella'}, desodorante:{50:'botella',200:'botella'} };
+const CS_NOM = { jabon:'Jabón', suavizante:'Suavizante', detergente:'Detergente', lavandina:'Lavandina', desodorante:'Desodorante pisos' };
+// "Otros productos" se reconocen por el nombre cargado en la lista de precios.
+const CS_OTROS = [
+  [/perfumina.*\b10\b/, 'Perfumina 10 L', 'per', 'botella', 1, 2, 1],
+  [/perfumina.*\b25\b/, 'Perfumina 25 L', 'per', 'bidon', 5, 5, 1],
+  [/desengrasante.*\b25\b/, 'Desengrasante 25 L', 'deg', 'bidon', 5, 7, 1],
+  [/desengrasante.*\b50\b/, 'Desengrasante 50 L', 'deg', 'bidon', 5, 7, 2],
+  [/quita\s*manchas.*\b25\b/, 'Quita manchas 25 L', 'qm', 'bidon', 5, 4, 1],
+  [/quita\s*manchas.*\b50\b/, 'Quita manchas 50 L', 'qm', 'bidon', 5, 4, 2],
+  [/jab[oó]n\s+de\s+manos/, 'Pasta jabón de manos 50 L', 'man', 'bolsa', 6, 6, 1],
+  [/shampoo.*tefl/, 'Shampoo silicona y teflón 50 L', 'sht', 'bolsa', 6, 6, 1],
+  [/shampoo.*silic/, 'Shampoo siliconado 50 L', 'shs', 'bolsa', 6, 6, 1],
+  [/lavandina\s+ropa\s+color.*\b25\b/, 'Lavandina ropa color 25 L', 'pen', 'bolsa', 4, 4, 1],
+  [/lavandina\s+ropa\s+color.*\b50\b/, 'Lavandina ropa color 50 L', 'pen', 'bolsa', 8, 8, 1],
+  [/lavandina\s+ropa\s+blanca.*\b25\b/, 'Lavandina ropa blanca 25 L', 'pen', 'bolsa', 10, 10, 1],
+  [/lavandina\s+ropa\s+blanca.*\b50\b/, 'Lavandina ropa blanca 50 L', 'pen', 'bolsa', 20, 20, 1],
+  [/desodorante.*pisos?.*\b200\b/, 'Desodorante pisos 200 L', 'desodorante', 'botella', 2, 2, 1],
+  [/desodorante.*pisos?.*\b50\b/, 'Desodorante pisos 50 L', 'desodorante', 'botella', 0.5, 0.5, 1],
+];
+const csCal = c => ({ inicial:'Inicial', intermedia:'Intermedia', intermedio:'Intermedia', premium:'Premium' })[String(c||'').toLowerCase()] || null;
+const csProd = (tipo, lt, cal) => {
+  const t = CS_KG[tipo]; if (!t || !t[lt]) return null;
+  const kg = typeof t[lt] === 'number' ? t[lt] : t[lt][csCal(cal)];
+  if (!(kg > 0)) return null;
+  return { label: CS_NOM[tipo] + (typeof t[lt] === 'number' ? '' : ' ' + csCal(cal)) + ' ' + lt + ' L', vol: kg, kg, shape: CS_FORMA[tipo][lt], col: CS_COL[tipo] };
+};
+// Convierte los ítems de un PRE/DEF en "unidades" a acomodar. Devuelve también lo que no se pudo calcular.
+const csUnidades = (items) => {
+  const out = [], sinDato = [], combo20 = [];
+  (items || []).forEach((it, ix) => {
+    const n = Math.max(1, Number(it.unidades || it.cant || 1) || 1);
+    for (let r = 0; r < n; r++) {
+      const uid = (it.id || 'i' + ix) + '#' + r;
+      const tipoIt = it.tipoItem || (it.tipo === 'combo' ? 'combo' : (it.tipo && CS_KG[it.tipo] ? 'individual' : 'manual'));
+      if (tipoIt === 'combo') {
+        const lt = Number(it.cantidad);
+        if (lt === 20) { combo20.push({ uid, label: 'Combo 20 Promocional (caja propia)' }); continue; }
+        const parts = ['jabon','detergente','suavizante','lavandina','desodorante'].map(tp => csProd(tp, lt, it.calidad));
+        if (parts.some(p => !p)) { sinDato.push(it.nombre || 'Combo'); continue; }
+        const nomC = (lt === 50 ? 'Combo Chico ' : 'Combo Grande ') + csCal(it.calidad);
+        if (lt === 50) out.push({ uid, label: nomC, vol: parts.reduce((s,p)=>s+p.vol,0), kg: parts.reduce((s,p)=>s+p.kg,0), pcs: parts.map(p=>({ shape:p.shape, col:p.col, vol:p.vol })) });
+        else parts.forEach((p, j) => out.push({ uid: uid + '.' + j, label: p.label + ' (' + nomC + ')', vol: p.vol, kg: p.kg, pcs: [{ shape:p.shape, col:p.col, vol:p.vol }] }));
+      } else if (tipoIt === 'individual') {
+        const p = csProd(it.tipo, Number(it.cantidad), it.calidad);
+        if (!p) { sinDato.push(it.nombre || it.tipo); continue; }
+        out.push({ uid, label: p.label, vol: p.vol, kg: p.kg, pcs: [{ shape:p.shape, col:p.col, vol:p.vol }] });
+      } else {
+        const nom = String(it.nombre || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+        const m = CS_OTROS.find(o => o[0].test(nom));
+        if (!m) { sinDato.push(it.nombre || 'Producto'); continue; }
+        for (let j = 0; j < m[6]; j++) out.push({ uid: uid + '.' + j, label: m[1] + (m[6] > 1 ? ' (bidón ' + (j+1) + '/' + m[6] + ')' : ''), vol: m[4], kg: m[5], pcs: [{ shape:m[3], col:CS_COL[m[2]], vol:m[4] }] });
+      }
+    }
+  });
+  return { units: out.sort((a,b)=>b.vol-a.vol), sinDato, combo20 };
+};
+const csTryPack = (its, caps) => {
+  const load = caps.map(()=>0), asg = caps.map(()=>[]); let nodes = 0;
+  const rec = t => { if (t === its.length) return true; if (++nodes > 120000) return null; const sn = new Set();
+    for (let b = 0; b < caps.length; b++) { const sg = caps[b] + '|' + load[b].toFixed(2); if (sn.has(sg)) continue; sn.add(sg);
+      if (load[b] + its[t].vol <= caps[b] + 1e-9) { load[b] += its[t].vol; asg[b].push(its[t]); const r = rec(t+1); if (r) return true; if (r === null) return null; load[b] -= its[t].vol; asg[b].pop(); } }
+    return false; };
+  const r = rec(0); if (r === true) return asg;
+  if (r === null) { const l = caps.map(()=>0), a = caps.map(()=>[]); for (const it of its) { let bb = -1; for (let b = 0; b < caps.length; b++) if (l[b] + it.vol <= caps[b] + 1e-9 && (bb < 0 || caps[b]-l[b] < caps[bb]-l[bb])) bb = b; if (bb < 0) return false; l[bb] += it.vol; a[bb].push(it); } return a; }
+  return false;
+};
+const csSolo = (its, tipo) => {
+  if (!its.length) return [];
+  const cap = tipo === 'Balde' ? CS_CFG.B : CS_CFG.C, tot = its.reduce((s,x)=>s+x.vol,0);
+  for (let k = Math.max(1, Math.ceil(tot/cap - 1e-9)); k <= its.length; k++) { const r = csTryPack(its, Array(k).fill(cap)); if (r) return r.filter(x=>x.length).map(x=>({ tipo, cap, its:x })); }
+  return its.map(x=>({ tipo, cap, its:[x] }));
+};
+const csOpciones = (items) => {
+  const { units, sinDato, combo20 } = csUnidades(items);
+  const none = units.filter(x => x.vol > CS_CFG.C + 1e-9), ok = units.filter(x => x.vol <= CS_CFG.C + 1e-9);
+  const fitB = ok.filter(x => x.vol <= CS_CFG.B + 1e-9), tooB = ok.filter(x => x.vol > CS_CFG.B + 1e-9);
+  const grandes = fitB.filter(x => x.vol > 10), sueltos = ok.filter(x => !(x.vol > 10 && x.vol <= CS_CFG.B + 1e-9));
+  const c20 = combo20.map(c => ({ tipo:'Caja', cap:CS_CFG.C, combo20:true, its:[{ uid:c.uid, label:c.label, vol:CS_CFG.C, kg:0, pcs:[] }] }));
+  const mk = (id, titulo, res, nota) => {
+    res = [...res, ...c20];
+    const nB = res.filter(b=>b.tipo==='Balde').length, nC = res.filter(b=>b.tipo==='Caja' && !b.combo20).length;
+    const kg = res.reduce((s,b)=>s + b.its.reduce((a,x)=>a+x.kg,0) + (b.tipo==='Balde' ? CS_CFG.tB : CS_CFG.tC), 0);
+    return { id, titulo, res, nB, nC, kg, envases: nB*PRECIO_ENVASE + nC*PRECIO_CAJA, nota,
+      desc: [nB ? nB + (nB>1?' baldes':' balde') : '', nC ? nC + (nC>1?' cajas':' caja') : '', c20.length ? c20.length + ' caja' + (c20.length>1?'s':'') + ' Combo 20' : ''].filter(Boolean).join(' + ') || '—' };
+  };
+  return {
+    hay: units.length + combo20.length > 0, sinDato, none,
+    ops: [
+      mk('balde', 'Solo baldes', [...csSolo(fitB,'Balde'), ...csSolo(tooB,'Caja')], tooB.length ? 'Lo que no entra en un balde de ' + CS_CFG.B + ' L va en caja.' : 'Todo va en baldes.'),
+      mk('mixto', 'Balde + caja', [...csSolo(grandes,'Balde'), ...csSolo(sueltos,'Caja')], 'Las pastas grandes (combos y 200 L que entran en balde) van en balde; lo suelto se junta en caja.'),
+      mk('caja', 'Solo cajas', csSolo(ok,'Caja'), 'Todo va en cajas: lo más barato en envases.'),
+    ],
+  };
+};
+// ── Dibujos (SVG como texto) ──
+const csShade = (h, f) => { const n = parseInt(h.slice(1),16); const m = x => Math.max(0, Math.min(255, Math.round(f < 0 ? x*(1+f) : x + (255-x)*f))); return `rgb(${m(n>>16)},${m(n>>8&255)},${m(n&255)})`; };
+const csDraw = (shape, c) => {
+  if (shape === 'bolsa') return `<svg viewBox="0 0 40 46" width="40" height="46"><path d="M15 12c-9 6-13 14-12 22 1 8 7 10 17 10s16-2 17-10c1-8-3-16-12-22z" fill="${c}" stroke="${csShade(c,-.35)}" stroke-width="1.4"/><path d="M8 30c2 6 8 8 12 8" fill="none" stroke="#fff" stroke-width="2.2" opacity=".55" stroke-linecap="round"/><path d="M13 12c2-6 4-9 7-9s5 3 7 9" fill="rgba(255,255,255,.6)" stroke="${csShade(c,-.35)}" stroke-width="1.2"/><rect x="13" y="10" width="14" height="4" rx="2" fill="#2fbf71"/><path d="M27 12l6-3" stroke="#2fbf71" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+  if (shape === 'botella') return `<svg viewBox="0 0 22 46" width="22" height="46"><rect x="7" y="2" width="8" height="7" rx="1.5" fill="#2fbf71"/><path d="M8 9h6v4c4 2 6 5 6 9v19a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V22c0-4 2-7 6-9z" fill="${c}" stroke="${csShade(c,-.4)}" stroke-width="1.3"/><rect x="5" y="24" width="12" height="10" rx="1.5" fill="#f47a26"/><path d="M5 18v20" stroke="#fff" stroke-width="1.6" opacity=".6"/></svg>`;
+  const big = shape === 'bidonG', w = big ? 52 : 36, h = big ? 58 : 40;
+  return `<svg viewBox="0 0 36 40" width="${w}" height="${h}"><path d="M4 10h20l8 6v20a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z" fill="${c}" stroke="${csShade(c,-.4)}" stroke-width="1.3" fill-opacity=".92"/><rect x="22" y="4" width="8" height="6" rx="1.5" fill="#2fbf71"/><path d="M7 10V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5" fill="none" stroke="${csShade(c,-.4)}" stroke-width="2.2"/><rect x="8" y="20" width="16" height="11" rx="1.5" fill="#f47a26"/><path d="M7 15v20" stroke="#fff" stroke-width="1.8" opacity=".55"/></svg>`;
+};
+const csShell = t => t === 'Caja'
+  ? `<svg viewBox="0 0 200 210" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible" aria-hidden="true"><path d="M2 18h196v186a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="#2a2119" stroke="#b9874f" stroke-width="3"/><path d="M2 18L-14 2M198 18l16-16" stroke="#c99a62" stroke-width="10" stroke-linecap="round"/><path d="M2 18h196" stroke="#b9874f" stroke-width="4"/><rect x="80" y="10" width="40" height="12" fill="#e8d3b2" opacity=".85"/></svg>`
+  : `<svg viewBox="0 0 200 210" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible" aria-hidden="true"><path d="M30 26C40-18 160-18 170 26" fill="none" stroke="#9aa4b2" stroke-width="4"/><path d="M12 24h176l-14 180a5 5 0 0 1-5 5H31a5 5 0 0 1-5-5z" fill="#2a1a10" stroke="#f47a26" stroke-width="4"/><rect x="6" y="18" width="188" height="10" rx="4" fill="#f47a26"/></svg>`;
+const csBultoHTML = (b, i, W, H, nuevo) => {
+  const v = b.its.reduce((s,x)=>s+x.vol,0), pc = b.combo20 ? 100 : Math.min(100, v/b.cap*100), hi = pc >= 92;
+  const IA = b.tipo === 'Caja' ? (W-20)*(H-25) : (W-36)*(H-30); let dl = 0;
+  const pcs = b.combo20 ? `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font:800 13px inherit;color:#fde68a;padding:10px">🎁<br/>Combo 20<br/>caja propia</div>` :
+    b.its.map(u => { const nw = nuevo(u.uid); return u.pcs.map(p => { const svg = csDraw(p.shape, p.col), mm = svg.match(/width="(\d+)" height="(\d+)"/), w0 = +mm[1], h0 = +mm[2];
+      const sc = Math.max(.4, Math.min((H-40)/h0, Math.sqrt(p.vol/b.cap*IA*.72/(w0*h0)))); const d = nw ? (dl++)*.08 : 0;
+      return `<span class="cs-pc${nw?' cs-drop':''}" style="animation-delay:${d}s">${svg.replace(mm[0], `width="${Math.round(w0*sc)}" height="${Math.round(h0*sc)}"`)}</span>`; }).join(''); }).join('');
+  const ins = b.tipo === 'Caja' ? 'left:10px;right:10px;bottom:9px;top:16px' : 'left:18px;right:18px;bottom:8px;top:22px';
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div style="position:relative;width:${W}px;height:${H}px">${csShell(b.tipo)}<div style="position:absolute;${ins};display:flex;flex-wrap:wrap-reverse;align-content:flex-start;justify-content:center;gap:1px;overflow:hidden">${b.combo20?'':`<div class="cs-lvl${hi?' hi':''}" style="height:${pc}%"></div>`}${pcs}</div></div><span style="font-weight:800;font-size:13.5px;color:${hi?'#ffa365':'#EEF2F7'}">${b.tipo} ${i+1}${b.combo20?'':' · '+Math.round(pc)+'%'}</span><span style="font-size:12px;color:#9AA7B8">${b.combo20?'sin cargo':pc>=99.5?'lleno':'faltan '+(b.cap-v).toLocaleString('es-AR',{maximumFractionDigits:1})+' L'}</span></div>`;
+};
+const csCSS = `.cs-lvl{position:absolute;left:0;right:0;bottom:0;background:rgba(111,211,190,.14);border-top:2px dashed #6fd3be;transition:height .5s ease}.cs-lvl.hi{background:rgba(244,122,38,.16);border-color:#f47a26}.cs-pc{display:flex;align-items:flex-end;position:relative}.cs-pc svg{display:block;filter:drop-shadow(0 2px 2px rgba(0,0,0,.4))}.cs-drop{animation:csDrop .65s cubic-bezier(.3,1.4,.5,1) both}@keyframes csDrop{0%{transform:translateY(-150px) rotate(-12deg);opacity:0}50%{opacity:1}100%{transform:none}}@media(prefers-reduced-motion:reduce){.cs-drop{animation:none}.cs-lvl{transition:none}}`;
+const csNombreCli = p => p?.cliente?.nombre || p?.clienteNombre || '';
+
+function ModuloConsolidado({ onVolver }) {
+  const [lista, setLista] = useState(null);
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(null);      // pedido abierto
+  const [op, setOp] = useState('mixto');
+  const [msg, setMsg] = useState('');
+  const vistos = React.useRef(new Set());
+  const ahoraRef = React.useRef(new Set());
+  useEffect(() => { vistos.current = new Set([...vistos.current, ...ahoraRef.current]); });
+  const [ancho, setAncho] = useState(typeof window !== 'undefined' ? window.innerWidth : 800);
+  useEffect(() => { const f = () => setAncho(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  const cargar = async () => { const arr = await listLS(); const ok = Array.isArray(arr) ? arr : []; setLista(ok); return ok; };
+  useEffect(() => { cargar(); }, []);
+  const refrescarSel = async () => {
+    if (!sel) return; setMsg('Actualizando…');
+    try { const p = await loadLS(sel.codigo); if (p) setSel(p); setMsg(p ? '✓ Actualizado' : 'No se encontró'); } catch { setMsg('No se pudo actualizar'); }
+    setTimeout(() => setMsg(''), 1500);
+  };
+  const norm = x => String(x||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const resultados = (() => {
+    if (!lista) return [];
+    const t = norm(q.trim());
+    const base = [...lista].sort((a,b) => (Number(b.ts)||0) - (Number(a.ts)||0));
+    if (!t || /^ultimos?$/.test(t)) return base.slice(0, 15);
+    return base.filter(p => norm(p.codigo).includes(t) || norm(csNombreCli(p)).includes(t) || (/^\d{4}$/.test(t) && String(p.codigo||'').slice(3,7) === t)).slice(0, 30);
+  })();
+  const fmtF = p => p.fecha ? String(p.fecha).split(',')[0] : (p.ts ? new Date(Number(p.ts)).toLocaleDateString('es-AR') : '');
+
+  const card = { background:'rgba(255,255,255,0.055)', border:'1px solid rgba(255,255,255,0.13)', borderRadius:18, padding:14 };
+  const btnV = { padding:'8px 14px', background:'rgba(255,255,255,0.06)', color:'#fff', border:'1px solid rgba(255,255,255,0.15)', borderRadius:8, fontWeight:700, fontSize:13, cursor:'pointer', marginBottom:12, fontFamily:'inherit' };
+
+  if (!sel) return (
+    <div>
+      <style>{csCSS}</style>
+      <button onClick={onVolver} style={btnV}>← Inicio</button>
+      <SH step="Solo informativo · no modifica pedidos" title="Consolidado del pedido" />
+      <div style={{ ...card, marginBottom:14 }}>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Código · fecha (0706) · nombre cliente"
+            style={{ flex:1, minWidth:0, padding:'12px 14px', borderRadius:12, border:'1px solid rgba(255,255,255,0.15)', background:'rgba(0,0,0,0.3)', color:'#fff', fontSize:16, fontFamily:'inherit' }} />
+          <button onClick={cargar} className="sel-btn" style={{ ...s.bS, width:'auto', padding:'0 14px' }}>↻</button>
+        </div>
+        <div style={{ fontSize:12, color:C.tx2, marginTop:8 }}>{q.trim() ? `${resultados.length} resultado${resultados.length!==1?'s':''}` : 'Últimos pedidos (la PRE que estás cotizando aparece primero)'}</div>
+      </div>
+      {lista === null && <div style={{ color:C.tx2, textAlign:'center', padding:20 }}>Cargando pedidos…</div>}
+      {lista && resultados.length === 0 && <div style={{ color:C.tx2, textAlign:'center', padding:20 }}>No encontré pedidos con eso.</div>}
+      <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+        {resultados.map(p => { const o = csOpciones(p.items); const m = o.ops.find(x=>x.id==='mixto');
+          return (
+            <button key={p.codigo} onClick={()=>{ vistos.current = new Set(); setSel(p); setOp('mixto'); window.scrollTo(0,0); }} className="sel-btn"
+              style={{ ...card, display:'flex', justifyContent:'space-between', alignItems:'center', gap:10, textAlign:'left', cursor:'pointer', color:'#fff', fontFamily:'inherit', width:'100%' }}>
+              <span style={{ minWidth:0 }}>
+                <span style={{ display:'block', fontWeight:900, fontSize:15 }}>{p.codigo} <span style={{ fontSize:11, fontWeight:800, padding:'2px 7px', borderRadius:6, marginLeft:4, background: p.tipo==='PRE' ? 'rgba(111,211,190,0.18)' : 'rgba(244,122,38,0.2)', color: p.tipo==='PRE' ? '#9fe3d4' : '#ffb37c' }}>{p.tipo==='PRE' ? 'Cotizando' : 'Cerrado'}</span></span>
+                <span style={{ display:'block', fontSize:12.5, color:C.tx2, marginTop:2 }}>{[csNombreCli(p), fmtF(p), (p.items||[]).length + ' ítems'].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span style={{ textAlign:'right', flexShrink:0, fontSize:12.5, color:C.tx2 }}>{o.hay ? <><b style={{ display:'block', color:'#fff', fontSize:16 }}>{m.res.length} bulto{m.res.length!==1?'s':''}</b>{m.desc}</> : 'sin productos'}</span>
+            </button>
+          ); })}
+      </div>
+    </div>
+  );
+
+  const O = csOpciones(sel.items);
+  const S = O.ops.find(x => x.id === op) || O.ops[1];
+  const W = ancho <= 420 ? 128 : 150, H = ancho <= 420 ? 135 : 158;
+  ahoraRef.current = new Set();
+  const nuevo = uid => { const k = op + uid; ahoraRef.current.add(k); return !vistos.current.has(k); };
+  const bultosHTML = S.res.map((b,i) => csBultoHTML(b, i, W, H, nuevo)).join('');
+  const minN = Math.min(...O.ops.map(x=>x.res.length)), minE = Math.min(...O.ops.map(x=>x.envases));
+  const fmtKg = n => n.toLocaleString('es-AR', { maximumFractionDigits:1 });
+  const texto = `ENVÍO ${sel.codigo}${csNombreCli(sel) ? ' · ' + csNombreCli(sel) : ''} — ${S.titulo.toUpperCase()}: ${S.res.length} bulto${S.res.length!==1?'s':''} (${S.desc}) · ${fmtKg(S.kg)} kg con envases\n` +
+    S.res.map((b,i) => { const g = {}; b.its.forEach(x => g[x.label] = (g[x.label]||0) + 1); const kg = b.its.reduce((a,x)=>a+x.kg,0) + (b.tipo==='Balde'?CS_CFG.tB:CS_CFG.tC);
+      return `${b.tipo} ${i+1} (${CS_DIM[b.tipo]}${b.combo20?'':', '+fmtKg(kg)+' kg'}): ` + Object.entries(g).map(([n,c]) => c + ' x ' + n).join(', '); }).join('\n');
+  const copiar = async () => { try { await navigator.clipboard.writeText(texto); setMsg('✓ Resumen copiado'); } catch { setMsg('No se pudo copiar'); } setTimeout(()=>setMsg(''), 1500); };
+
+  return (
+    <div>
+      <style>{csCSS}</style>
+      <button onClick={()=>{ setSel(null); cargar(); }} style={btnV}>← Consolidados</button>
+      <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:6, flexWrap:'wrap' }}>
+        <Chip codigo={sel.codigo} tipo={sel.tipo} />
+        <span style={{ fontSize:12.5, color:C.tx2 }}>{[csNombreCli(sel), sel.tipo==='PRE' ? 'Cotizando' : 'Cerrado'].filter(Boolean).join(' · ')}</span>
+        <button onClick={refrescarSel} style={{ marginLeft:'auto', ...btnV, marginBottom:0, padding:'6px 12px' }}>↻ Actualizar</button>
+      </div>
+      <SH step="Solo informativo · no modifica el pedido" title="¿Cómo lo armamos?" />
+      {!O.hay ? <div style={{ ...card, color:C.tx2, textAlign:'center' }}>Este pedido todavía no tiene productos.</div> : (<>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,minmax(0,1fr))', gap:6, background:'rgba(0,0,0,0.3)', border:'1px solid rgba(255,255,255,0.13)', borderRadius:16, padding:5 }}>
+          {O.ops.map(o => (
+            <button key={o.id} onClick={()=>setOp(o.id)} style={{ border:'none', cursor:'pointer', fontFamily:'inherit', color:'#fff', borderRadius:12, padding:'9px 4px', minHeight:70, background: op===o.id ? 'linear-gradient(180deg,#ff9a4d,#e0600e)' : 'transparent', transition:'background .15s' }}>
+              <b style={{ display:'block', fontSize:15, fontWeight:900 }}>{o.titulo}</b>
+              <span style={{ display:'block', fontSize:11.5, color: op===o.id ? '#fff' : C.tx2 }}>{o.res.length} bulto{o.res.length!==1?'s':''} · {fmt(o.envases)}</span>
+              {(o.res.length===minN || o.envases===minE) && <span style={{ display:'inline-block', marginTop:3, fontSize:10, fontWeight:900, background:'#2fbf71', color:'#04140b', borderRadius:999, padding:'1px 7px' }}>{o.res.length===minN ? 'menos bultos' : 'más barato'}</span>}
+            </button>
+          ))}
+        </div>
+        <div style={{ ...card, marginTop:10 }}>
+          <div style={{ fontSize:13, color:C.tx2 }}>{S.nota}</div>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:10, justifyContent:'center', marginTop:14 }} dangerouslySetInnerHTML={{ __html: bultosHTML }} />
+          <div style={{ display:'flex', justifyContent:'space-between', flexWrap:'wrap', gap:6, marginTop:12, fontSize:14 }}>
+            <span>{S.res.length} bulto{S.res.length!==1?'s':''} · {S.desc}</span>
+            <span><b style={{ fontSize:18, fontWeight:900 }}>{fmtKg(S.kg)} kg</b> con envases · envases {fmt(S.envases)}</span>
+          </div>
+          <div style={{ marginTop:12, borderTop:'1px dashed rgba(255,255,255,0.13)', paddingTop:10, fontSize:13.5 }}>
+            {S.res.map((b,i) => { const g = {}; b.its.forEach(x => g[x.label] = (g[x.label]||0) + 1); const kg = b.its.reduce((a,x)=>a+x.kg,0) + (b.tipo==='Balde'?CS_CFG.tB:CS_CFG.tC);
+              return <div key={i} style={{ marginBottom:7 }}><b style={{ display:'block' }}>{b.tipo} {i+1}{b.combo20 ? '' : ` · ${fmtKg(kg)} kg`} · {CS_DIM[b.tipo]}</b><span style={{ color:C.tx2 }}>{Object.entries(g).map(([n,c]) => c + ' × ' + n).join(', ')}</span></div>; })}
+          </div>
+        </div>
+        {O.none.length > 0 && <div style={{ marginTop:10, padding:'10px 12px', borderRadius:12, background:'rgba(239,68,68,0.12)', border:'1px solid rgba(239,68,68,0.35)', color:'#fca5a5', fontSize:13 }}><b>No entra en ningún envase:</b> {[...new Set(O.none.map(x=>x.label))].join(', ')}.</div>}
+        {O.sinDato.length > 0 && <div style={{ marginTop:10, padding:'10px 12px', borderRadius:12, background:'rgba(250,204,21,0.1)', border:'1px solid rgba(250,204,21,0.35)', color:'#fde68a', fontSize:13 }}><b>Sin peso cargado (no se cuenta):</b> {[...new Set(O.sinDato)].join(', ')}.</div>}
+        <button onClick={copiar} className="sel-btn" style={{ ...s.bP, marginTop:12 }}>📋 Copiar resumen · {S.titulo}</button>
+      </>)}
+      {msg && <div style={{ position:'fixed', left:'50%', bottom:24, transform:'translateX(-50%)', background:'#2fbf71', color:'#04140b', fontWeight:800, padding:'10px 18px', borderRadius:999, zIndex:50 }}>{msg}</div>}
+      <div style={{ fontSize:11.5, color:C.tx3, marginTop:14 }}>Lugar en litros: balde {CS_CFG.B} L, caja {CS_CFG.C} L (1 kg de pasta ≈ 1 L; bidones de 5 L cuentan 5 L). Envases a precio de lista: balde {fmt(PRECIO_ENVASE)}, caja {fmt(PRECIO_CAJA)}; Combo 20 lleva su caja sin cargo.</div>
+    </div>
+  );
+}
+
 const TileIcono = ({ icon, sv, size=34 }) => (
   <span style={{ width:size, height:size, flexShrink:0, borderRadius:'50%', display:'grid', placeItems:'center', fontSize:Math.round(size*0.5), lineHeight:1,
     background: sv ? '#14110f' : 'rgba(0,0,0,0.28)', border:'1px solid rgba(255,255,255,0.08)' }}>{icon}</span>
@@ -8455,6 +8709,7 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
             <G cols={3} gap={10} style={{ marginBottom:14 }}>
               <Tile icon="📋" label={<>Nueva<br/>PRE</>} solid="te" onClick={irPreNuevo} />
               <Tile icon="📦" label={<>Nuevo<br/>DEF</>} solid="na" onClick={irDefNuevo} />
+              <Tile icon="🧺" label={<>Consolidado<br/>del pedido</>} rgb="111,211,190" onClick={()=>setEtapa('consolidado')} />
               {esAdmin(usuarioActual) && <Tile icon="💰" label={<>Ventas y<br/>ganancia</>} rgb="250,204,21" badge={noLeidasVG} onClick={()=>setEtapa('ventas_ganancia')} />}
               {esNegocio(usuarioActual) && <Tile icon="🧪" label={<>Fórmulas<br/>producción</>} rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />}
             </G>
@@ -8486,6 +8741,9 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
             </>)}
           </div>
         )}
+
+        {/* ── CONSOLIDADO DEL PEDIDO (solo informativo, no modifica pedidos) ── */}
+        {etapa==='consolidado' && <ModuloConsolidado onVolver={irInicio} />}
 
         {/* ── PRE NUEVA ── */}
         {etapa==='pre' && <PreCotizacion onVolver={irInicio} onIrDEF={irDEFSeguro} clienteInicial={clientePreload} usuarioActual={usuarioActual} />}

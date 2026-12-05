@@ -10451,6 +10451,26 @@ function InformeLiquidacion({ rolLabel, etiquetaPeriodo, filas, totales, mostrar
 // ═══════════════════════════════════════════════════════════════════════════════
 const FLEX_NA = '#fb923c';
 
+// Envíos extra de la Lista de precios (04/12/2026, Fede): se le cobran al cliente aparte del envío
+// del mapa y también se le pagan a Flex, así que suman a la Liquidación Flex. Se reconocen por el
+// nombre del producto ("Envío extra Moreno / 1er Cordón / 2do Cordón y CABA / 3er Cordón").
+const ENVIO_EXTRA_ZONA = [[' MORENO ', 'Moreno'], [' 1ER ', 'Cordón 1'], [' 2DO ', 'Cordón 2'], [' 3ER ', 'Cordón 3']];
+function enviosExtraDe(p) {
+  const ex = (p && p.extras) || {};
+  let total = 0, cant = 0, zona = null;
+  [...((p && p.items) || []), ...(ex.agregados || [])].forEach(a => {
+    if (!a) return;
+    const nom = normLoc(a.listaId && a.nombreBase ? a.nombreBase : a.nombre);
+    if (!nom.startsWith(' ENVIO EXTRA')) return;
+    const imp = Number(a.precio) || 0;
+    if (imp <= 0) return;
+    total += imp; cant += Math.max(1, Number(a.cant) || 1);
+    const zz = ENVIO_EXTRA_ZONA.find(([k]) => nom.includes(k));
+    if (zz && !zona) zona = zz[1];
+  });
+  return { total, cant, zona };
+}
+
 // Zona de un pedido flex: 1) override manual  2) por localidad  3) inferida por $/bulto
 function zonaDePedidoFlex(localidad, unit, ts) {
   const porLoc = detectarZona(localidad) || detectarZonaHistorica(localidad);
@@ -10555,7 +10575,8 @@ function ModuloLiquidacionFlex({ onVolver }) {
         if (p.tipo !== 'DEF') return false;
         if (typeof p.ts !== 'number' || p.ts < rango.desde || p.ts > rango.hasta) return false;
         const ex = p.extras || {};
-        if (ex.retiraLocal || ex.esInterior) return false;   // solo ENVÍO FLEX AMBA
+        // solo ENVÍO FLEX AMBA, salvo que el pedido tenga envíos extra cobrados (también se le pagan a Flex)
+        if ((ex.retiraLocal || ex.esInterior) && !(enviosExtraDe(p).total > 0)) return false;
         if (p.flexLiq?.excluido) return false;               // quitado a mano del informe
         return true;
       })
@@ -10563,18 +10584,24 @@ function ModuloLiquidacionFlex({ onVolver }) {
       .map(p => {
         const ex  = p.extras || {};
         const ov  = p.flexLiq || {};
+        const esFlexBase = !(ex.retiraLocal || ex.esInterior);
+        const extra = enviosExtraDe(p);
         const localidadBase = (ex.localidad || p.cliente?.localidad || '').trim();
         const localidad = (ov.localidad ?? localidadBase) || '—';
         // Se le liquida a Flex por envío cobrado (≥ bultos físicos). En pedidos normales son iguales.
         const bultosBase = enviosCobradosDe(ex);
         const fisicos = Math.max(1, Number(ex.bultos) || 1);
         const bultos = Math.max(1, Number(ov.bultos ?? bultosBase) || 1);
-        const totalBase = Number(p.totales?.envio ?? (typeof ex.envio === 'number' ? ex.envio : 0)) || 0;
-        const unitBase = Number(ex.envioUnit) > 0 ? Number(ex.envioUnit)
+        const totalBase = esFlexBase ? (Number(p.totales?.envio ?? (typeof ex.envio === 'number' ? ex.envio : 0)) || 0) : 0;
+        const unitBase = !esFlexBase ? 0 : Number(ex.envioUnit) > 0 ? Number(ex.envioUnit)
                        : (totalBase > 0 ? Math.round(totalBase / enviosCobradosDe(ex)) : 0);
         const unit  = Number(ov.unit ?? unitBase) || 0;
-        const total = ov.unit != null || ov.bultos != null ? Math.round(unit * bultos) : (totalBase || Math.round(unit * bultos));
+        const totalEnvio = !esFlexBase && ov.unit == null && ov.bultos == null ? 0
+                         : ov.unit != null || ov.bultos != null ? Math.round(unit * bultos) : (totalBase || Math.round(unit * bultos));
+        const total = totalEnvio + extra.total;
+        const zExtra = !esFlexBase && extra.zona ? ZONAS_ENVIO.find(x => x.zona === extra.zona) : null;
         const z = ov.zona ? { zona: ov.zona, color: (ZONAS_ENVIO.find(x => x.zona === ov.zona)?.color) || FLEX_NA, origen: 'manual' }
+                : zExtra ? { zona: zExtra.zona, color: zExtra.color, precio: zExtra.precio, origen: 'extra' }
                           : zonaDePedidoFlex(localidadBase, unit, p.ts);
         return {
           codigo: p.codigo, ts: p.ts, fecha: fmtFechaDDMMAAAA(p.ts),
@@ -10582,7 +10609,8 @@ function ModuloLiquidacionFlex({ onVolver }) {
           cliente: p.cliente?.nombre || p.cliente?.telefono || 'Sin datos',
           importePedido: Number(p.totales?.total ?? p.total ?? 0),
           localidad, zona: z.zona, zonaColor: z.color, zonaOrigen: z.origen,
-          unit, bultos, total, fisicos,
+          unit, bultos: esFlexBase || ov.bultos != null ? bultos : 0, total, totalEnvio, fisicos,
+          extraTotal: extra.total, extraCant: extra.cant, soloExtra: !esFlexBase,
           editado: !!(ov.zona || ov.localidad != null || ov.bultos != null || ov.unit != null),
           pedido: p,
         };
@@ -10590,20 +10618,20 @@ function ModuloLiquidacionFlex({ onVolver }) {
   }, [pedidosData, rango]);
 
   const totales = React.useMemo(() => filas.reduce((a, f) => ({
-    envios: a.envios + 1, bultos: a.bultos + f.bultos, total: a.total + f.total, pedidos: a.pedidos + f.importePedido,
+    envios: a.envios + 1, bultos: a.bultos + f.bultos + f.extraCant, total: a.total + f.total, pedidos: a.pedidos + f.importePedido,
   }), { envios:0, bultos:0, total:0, pedidos:0 }), [filas]);
 
   const porZona = React.useMemo(() => {
     const m = {};
     filas.forEach(f => { if (!m[f.zona]) m[f.zona] = { zona:f.zona, color:f.zonaColor, envios:0, bultos:0, total:0 };
-      m[f.zona].envios += 1; m[f.zona].bultos += f.bultos; m[f.zona].total += f.total; });
+      m[f.zona].envios += 1; m[f.zona].bultos += f.bultos + f.extraCant; m[f.zona].total += f.total; });
     return Object.values(m).sort((a,b) => b.total - a.total);
   }, [filas]);
 
   const excluidos = React.useMemo(() => {
     if (!pedidosData || !rango) return [];
     return pedidosData.filter(p => p.tipo === 'DEF' && typeof p.ts === 'number' && p.ts >= rango.desde && p.ts <= rango.hasta
-      && !(p.extras?.retiraLocal) && !(p.extras?.esInterior) && p.flexLiq?.excluido);
+      && (!(p.extras?.retiraLocal) && !(p.extras?.esInterior) || enviosExtraDe(p).total > 0) && p.flexLiq?.excluido);
   }, [pedidosData, rango]);
 
   const fmtM = v => '$' + Math.round(v || 0).toLocaleString('es-AR');
@@ -10783,7 +10811,7 @@ function ModuloLiquidacionFlex({ onVolver }) {
                           <div style={{ fontSize:14, fontWeight:700, color:'#fff', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{f.localidad}</div>
                           <div style={{ fontSize:11, marginTop:2 }}>
                             <span style={{ padding:'2px 8px', borderRadius:20, fontWeight:800, background:`${f.zonaColor}22`, color:f.zonaColor }}>{f.zona}</span>
-                            <span style={{ color:'rgba(255,255,255,0.45)', marginLeft:8, whiteSpace:'nowrap' }}>&nbsp;{fmtM(f.unit)} × {f.fisicos !== f.bultos ? `${f.bultos} envíos (${f.fisicos} bulto${f.fisicos!==1?'s':''})` : `${f.bultos} bulto${f.bultos!==1?'s':''}`}</span>
+                            <span style={{ color:'rgba(255,255,255,0.45)', marginLeft:8, whiteSpace:'nowrap' }}>&nbsp;{f.soloExtra ? '' : <>{fmtM(f.unit)} × {f.fisicos !== f.bultos ? `${f.bultos} envíos (${f.fisicos} bulto${f.fisicos!==1?'s':''})` : `${f.bultos} bulto${f.bultos!==1?'s':''}`}</>}{f.extraTotal > 0 ? `${f.soloExtra ? '' : ' + '}${f.extraCant} envío${f.extraCant!==1?'s':''} extra ${fmtM(f.extraTotal)}` : ''}</span>
                           </div>
                         </div>
                         <div style={{ textAlign:'right', marginRight:8, flexShrink:0 }}>
@@ -10799,8 +10827,8 @@ function ModuloLiquidacionFlex({ onVolver }) {
                           <div style={{ display:'flex', flexWrap:'wrap', gap:16, marginBottom:10 }}>
                             <div><div style={lblMini}>Cliente</div><div style={{ fontSize:13, fontWeight:700 }}>{f.cliente}</div></div>
                             <div><div style={lblMini}>Importe del pedido</div><div style={{ fontSize:13, fontWeight:700, color:'#4ade80' }}>{fmtM(f.importePedido)}</div></div>
-                            <div><div style={lblMini}>Zona detectada por</div><div style={{ fontSize:13, fontWeight:700, color:f.zonaOrigen==='sin'?'#f87171':'rgba(255,255,255,0.8)' }}>{f.zonaOrigen==='localidad'?'localidad':f.zonaOrigen==='importe'?'importe por bulto':f.zonaOrigen==='manual'?'corrección manual':'no se pudo determinar'}</div></div>
-                            <div><div style={lblMini}>Total del envío</div><div style={{ fontSize:13, fontWeight:800, color:FLEX_NA }}>{fmtM(f.unit)} × {f.bultos}{f.fisicos !== f.bultos ? ` envíos (${f.fisicos} bultos)` : ''} = {fmtM(f.total)}</div></div>
+                            <div><div style={lblMini}>Zona detectada por</div><div style={{ fontSize:13, fontWeight:700, color:f.zonaOrigen==='sin'?'#f87171':'rgba(255,255,255,0.8)' }}>{f.zonaOrigen==='localidad'?'localidad':f.zonaOrigen==='importe'?'importe por bulto':f.zonaOrigen==='manual'?'corrección manual':f.zonaOrigen==='extra'?'envío extra':'no se pudo determinar'}</div></div>
+                            <div><div style={lblMini}>Total del envío</div><div style={{ fontSize:13, fontWeight:800, color:FLEX_NA }}>{f.soloExtra ? '' : `${fmtM(f.unit)} × ${f.bultos}${f.fisicos !== f.bultos ? ` envíos (${f.fisicos} bultos)` : ''}`}{f.extraTotal > 0 ? `${f.soloExtra ? '' : ' + '}${f.extraCant} envío${f.extraCant!==1?'s':''} extra (${fmtM(f.extraTotal)})` : ''} = {fmtM(f.total)}</div></div>
                           </div>
                           {f.pedido.flexLiq?.nota && (
                             <div style={{ padding:'8px 12px', background:'rgba(251,146,60,0.10)', border:'1px solid rgba(251,146,60,0.3)', borderRadius:8, fontSize:12.5, color:'#fed7aa', marginBottom:10 }}>📝 {f.pedido.flexLiq.nota}</div>
@@ -10988,9 +11016,9 @@ function InformeFlex({ etiquetaPeriodo, filas, totales, porZona, onCerrar }) {
                     <td>{f.localidad}</td>
                     <td>{f.zona}</td>
                     <td>{fmtM(f.importePedido)}</td>
-                    <td>{fmtM(f.unit)}</td>
-                    <td>{f.bultos}</td>
-                    <td>{fmtM(f.total)}</td>
+                    <td>{f.soloExtra ? '—' : fmtM(f.unit)}</td>
+                    <td>{f.bultos}{f.extraCant > 0 ? ` + ${f.extraCant} extra` : ''}</td>
+                    <td>{fmtM(f.total)}{f.extraTotal > 0 ? <div style={{ fontSize:10, color:'#64748b' }}>incl. extra {fmtM(f.extraTotal)}</div> : null}</td>
                     <td style={{ textAlign:'left', fontSize:11 }}>{f.pedido.flexLiq?.nota || ''}</td>
                   </tr>
                 ))}

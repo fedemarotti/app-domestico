@@ -4055,7 +4055,8 @@ const horasHabilesEntre = (desde, hasta) => {
 
 const gNum = v => (typeof v === 'number' && isFinite(v)) ? v : 0;
 const gTotal = p => gNum(p?.totales?.total ?? p?.total);
-const gEnvio = p => gNum(p?.totales?.envio);
+// 05/12/2026 (Fede): los envíos extra de la Lista de precios se tratan igual que el envío (sin comisión del vendedor).
+const gEnvio = p => gNum(p?.totales?.envio) + enviosExtraDe(p).total;
 const gModalidad = p => p?.extras?.retiraLocal ? 'RETIRO' : p?.extras?.esInterior ? 'INTERIOR' : 'FLEX';
 const gClaveCliente = c => { const tel = String(c?.telefono ?? '').replace(/\D/g, ''); if (tel) return 'T' + tel; const n = String(c?.nombre ?? '').trim().toLowerCase(); return n ? 'N' + n : null; };
 const gVendedor = p => {
@@ -6920,11 +6921,13 @@ const vgCostoDEF = (p, C, costosManuales = {}) => {
 
 // Rentabilidad completa de un DEF con las reglas de comisiones
 const vgRentabilidad = (p, C, costosManuales) => {
-  const total = gTotal(p); const envioFlex = gModalidad(p) === 'FLEX' ? gEnvio(p) : 0;
+  // Envío del mapa Flex (sin los envíos extra: esos son productos de la lista con costo = precio).
+  const total = gTotal(p); const envioFlex = gModalidad(p) === 'FLEX' ? gNum(p?.totales?.envio) : 0;
   const neto = total - envioFlex;
   const u = mkUser(p); const conComiVentas = u === 'MALE' || u === 'VENDEDOR 2';
   const comiDepo = total * vgN(C.comiDepo) / 100;
-  const comiVentas = conComiVentas ? neto * vgN(C.comiVentas) / 100 : 0;
+  // 05/12/2026: los envíos extra no llevan comisión del vendedor, igual que el envío.
+  const comiVentas = conComiVentas ? Math.max(0, neto - enviosExtraDe(p).total) * vgN(C.comiVentas) / 100 : 0;
   const cst = vgCostoDEF(p, C, costosManuales);
   const shareMan = neto > 0 ? Math.min(1, cst.manPrecio / neto) : 0;
   const gCat = (neto - cst.manPrecio) - cst.cat - (comiDepo + comiVentas) * (1 - shareMan);
@@ -7046,7 +7049,7 @@ const VgEditorCostos = ({ actual, onGuardado, onCerrar }) => {
         <div style={s.cTit}>Comisiones (%)</div>
         <div style={{ display:'grid', gridTemplateColumns:'1fr 120px', gap:8, alignItems:'center' }}>
           <div style={lbl}>Comi Depo (sobre el total cobrado)</div>{inp(c.comiDepo, v => setC(o => ({ ...o, comiDepo: v })))}
-          <div style={lbl}>Comi Ventas (MALE y VENDEDOR 2, sin envío Flex)</div>{inp(c.comiVentas, v => setC(o => ({ ...o, comiVentas: v })))}
+          <div style={lbl}>Comi Ventas (MALE y VENDEDOR 2, sin envío Flex ni envíos extra)</div>{inp(c.comiVentas, v => setC(o => ({ ...o, comiVentas: v })))}
         </div>
       </div>
       {estado && estado !== 'guardando' && estado !== 'ok' && <div style={{ color:'#fca5a5', fontWeight:700, fontSize:12.5, marginBottom:10 }}>⚠️ {estado}</div>}
@@ -9782,7 +9785,8 @@ function ModuloLiquidaciones({ onVolver }) {
       .map(p => {
         const modalidad = p.extras?.retiraLocal ? 'LOCAL' : p.extras?.esInterior ? 'INTERIOR' : 'FLEX';
         const transferido = Number(p.totales?.total ?? p.total ?? 0);
-        const envioFlex = Number(p.totales?.envio ?? 0);
+        // 05/12/2026: los envíos extra de la lista se suman al envío (se le pagan a Flex y no llevan comisión).
+        const envioFlex = Number(p.totales?.envio ?? 0) + enviosExtraDe(p).total;
         const neto = transferido - envioFlex;
         const comision = Math.round(neto * 0.05);
         const comprador = p.cliente?.nombre || p.cliente?.telefono || p.cliente?.email || p.cliente?.dni || p.cliente?.localidad || 'Sin datos';

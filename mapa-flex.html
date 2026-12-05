@@ -452,19 +452,19 @@ body {
   <div class="zona-btns" id="zona-btns">
     <button class="zona-btn" data-z="local" style="--zb-color:#EF5350" onclick="selZonaManual('local',this)">
       <span class="zb-label">🔴 Tu Localidad</span>
-      <span class="zb-precio">$5.200</span>
+      <span class="zb-precio">$6.200</span>
     </button>
     <button class="zona-btn" data-z="c1" style="--zb-color:#FB8C00" onclick="selZonaManual('c1',this)">
       <span class="zb-label">🟠 1er Cordón</span>
-      <span class="zb-precio">$6.500</span>
+      <span class="zb-precio">$7.500</span>
     </button>
     <button class="zona-btn" data-z="c2" style="--zb-color:#42A5F5" onclick="selZonaManual('c2',this)">
       <span class="zb-label">🔵 2do Cordón</span>
-      <span class="zb-precio">$7.500</span>
+      <span class="zb-precio">$8.500</span>
     </button>
     <button class="zona-btn" data-z="c3" style="--zb-color:#66BB6A" onclick="selZonaManual('c3',this)">
       <span class="zb-label">🟢 Zona Nueva</span>
-      <span class="zb-precio">$10.500</span>
+      <span class="zb-precio">$11.500</span>
     </button>
   </div>
   <button class="mp-confirm" id="mp-confirm" onclick="confirmarManual()" disabled>Continuar →</button>
@@ -773,24 +773,16 @@ const LOCS = [
 {id:"gorina",              n:"Gorina",                  p:"La Plata",            z:"c3"},
 {id:"ensenada",            n:"Ensenada",                p:"Ensenada",            z:"c3"},
 {id:"berisso",             n:"Berisso",                 p:"Berisso",             z:"c3"},
-{id:"capilla_del_senor",   n:"Capilla del Señor",       p:"Exaltación de la Cruz",z:"c3"},
 // 30/09/2026: estaban en la lista interna de la app pero no en el mapa (Fede confirmó agregarlas)
-{id:"exaltacion_cruz",     n:"Exaltación de la Cruz",   p:"Exaltación de la Cruz",z:"c3"},
-{id:"lobos",               n:"Lobos",                   p:"Lobos",               z:"c3"},
-{id:"mercedes",            n:"Mercedes",                p:"Mercedes",            z:"c3"},
-{id:"navarro",             n:"Navarro",                 p:"Navarro",             z:"c3"},
-{id:"monte",               n:"San Miguel del Monte",    p:"Monte",               z:"c3"},
-{id:"suipacha",            n:"Suipacha",                p:"Suipacha",            z:"c3"},
-{id:"magdalena",           n:"Magdalena",               p:"Magdalena",           z:"c3"},
-{id:"brandsen",            n:"Coronel Brandsen",        p:"Brandsen",            z:"c3"},
-{id:"gral_las_heras",      n:"Gral. Las Heras",         p:"Gral. Las Heras",     z:"c3"},
 {id:"bordenave",           n:"Bordenave",               p:"Moreno",              z:"local"},
 ];
 
 // ================================================================
 // CONFIG
 // ================================================================
-const PRECIO_ZONA = {local:5200, c1:6500, c2:7500, c3:10500}; // 24/09/2026
+const PRECIO_ZONA = {local:6200, c1:7500, c2:8500, c3:11500}; // 03/12/2026: +$1.000 (antes 5200/6500/7500/10500)
+// 03/12/2026: sin envío Flex a Exaltación de la Cruz (y Capilla del Señor), Gral. Las Heras y Coronel Brandsen.
+// 04/12/2026: tampoco a Lobos, Mercedes, Navarro, San Miguel del Monte, Suipacha y Magdalena (fuera de la zona del flyer).
 const ZONA_LBL    = {local:"Tu Localidad", c1:"1er Cordón", c2:"2do Cordón/CABA", c3:"Zona Nueva"};
 const ZONA_COLOR  = {local:"#EF5350", c1:"#FB8C00", c2:"#42A5F5", c3:"#66BB6A"};
 
@@ -814,7 +806,7 @@ function load() {
     Object.keys(viejos).forEach(id => { const L = (typeof LOCS !== 'undefined') && LOCS.find(x => x.id == id); if (L) precios[id] = PRECIO_ZONA[L.z]; });
     save(); try { localStorage.removeItem('dom_flex2'); } catch(e){}
   }
-  Object.keys(precios).forEach(id => { const L = (typeof LOCS !== 'undefined') && LOCS.find(x => x.id == id); if (L) precios[id] = PRECIO_ZONA[L.z]; });
+  Object.keys(precios).forEach(id => { const L = (typeof LOCS !== 'undefined') && LOCS.find(x => x.id == id); if (L) precios[id] = PRECIO_ZONA[L.z]; else delete precios[id]; });
 }
 function save() { try { localStorage.setItem('dom_flex3', JSON.stringify(precios)); } catch(e){} }
 

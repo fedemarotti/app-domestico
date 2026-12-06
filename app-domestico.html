@@ -5084,6 +5084,87 @@ const MkPedidoCompleto = ({ p, verPago = false, onAbrir = null }) => {
   );
 };
 
+// ── Tablero del cliente (06/12/2026, Fede) ──
+// Va abajo de todo en la ficha desplegada de Clientes. Todo sale de sus DEF: compras por mes, qué compra,
+// calidad y presentación que elige, ticket promedio y cada cuántos días compra. Sin avisos y sin modalidad de envío.
+// Los importes son sin envío (igual que el "total sin envío" de la ficha).
+const CLI_MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+const ClienteTablero = ({ peds = [], now = Date.now() }) => {
+  const d = React.useMemo(() => {
+    const asc = [...peds].sort((a, b) => a.ts - b.ts);
+    const neto = p => Math.max(0, gTotal(p) - gEnvio(p));
+    const tot = asc.reduce((a, p) => a + neto(p), 0);
+    const n = asc.length;
+    // Compras por mes: últimos 12 meses (hora Argentina)
+    const ahora = arParts(now);
+    const meses = [];
+    for (let i = 11; i >= 0; i--) { const mm = ((ahora.m - i) % 12 + 12) % 12; const yy = ahora.y + Math.floor((ahora.m - i) / 12); meses.push({ y: yy, m: mm, f: 0, n: 0 }); }
+    asc.forEach(p => { const t = arParts(p.ts); const x = meses.find(o => o.y === t.y && o.m === t.m); if (x) { x.f += neto(p); x.n += 1; } });
+    const antes12 = asc.filter(p => { const t = arParts(p.ts); return (t.y * 12 + t.m) < (meses[0].y * 12 + meses[0].m); }).length;
+    // Productos, calidad y presentación (misma cuenta que Marketing)
+    const prod = {}; const porCal = { Inicial: 0, Intermedia: 0, Premium: 0 }; const porFmt = {}; let litros = 0;
+    const add = (k, f, u, l) => { if (!prod[k]) prod[k] = { f: 0, u: 0, l: 0 }; prod[k].f += f; prod[k].u += u; prod[k].l += l; };
+    asc.forEach(p => (p.items || []).forEach(it => {
+      const esCombo = it.tipoItem === 'combo' || it.tipo === 'combo';
+      const lt = (it.cantidad === 50 || it.cantidad === 200 || (esCombo && it.cantidad === 20)) ? it.cantidad : null;
+      const pr = gNum(it.precio);
+      if (esCombo && lt) { const lts = lt * 5; add(`${nombreComboCorto(lt)}${it.calidad ? ' ' + it.calidad : ''}`, pr, 1, lts); litros += lts; const k = nombreComboCorto(lt); porFmt[k] = (porFmt[k] || 0) + pr; if (porCal[it.calidad] !== undefined) porCal[it.calidad] += pr; }
+      else if (!esCombo && it.tipo && lt) { const nom = it.tipo.charAt(0).toUpperCase() + it.tipo.slice(1); add(`${nom}${it.calidad ? ' ' + it.calidad : ''} ${lt} L`, pr, 1, lt); litros += lt; const k = `Sueltos ${lt} L`; porFmt[k] = (porFmt[k] || 0) + pr; if (porCal[it.calidad] !== undefined) porCal[it.calidad] += pr; }
+      else if (it.tipoItem === 'manual' && it.nombre) { add(String(it.listaId && it.nombreBase ? it.nombreBase : it.nombre).trim(), pr, it.listaId && it.unidad === 'u' ? (Number(it.cant) || 1) : 1, 0); porFmt['Otros productos'] = (porFmt['Otros productos'] || 0) + pr; }
+    }));
+    const top = Object.entries(prod).map(([k, v]) => ({ nombre: k, ...v })).sort((a, b) => b.f - a.f);
+    const gaps = asc.slice(1).map((p, i) => (p.ts - asc[i].ts) / 86400000);
+    const cada = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+    const ult = n ? neto(asc[n - 1]) : 0, prom = n ? tot / n : 0;
+    return { n, tot, prom, ult, cada, meses, antes12, top, porCal, porFmt, litros, max: Math.max(1, ...meses.map(x => x.f)) };
+  }, [peds, now]);
+  if (!d.n) return null;
+  const caja = { background:'rgba(0,0,0,0.22)', border:'1px solid rgba(255,255,255,0.09)', borderRadius:10, padding:'8px 10px' };
+  const tit = { fontSize:10.5, fontWeight:800, color:'#bfdbfe', textTransform:'uppercase', letterSpacing:'0.08em', margin:'12px 0 6px' };
+  const Kp = ({ l, v, sub }) => <div style={caja}><div style={{ fontSize:10, color:'rgba(255,255,255,0.55)', fontWeight:700 }}>{l}</div><div style={{ fontSize:16, fontWeight:900, marginTop:2 }}>{v}</div>{sub && <div style={{ fontSize:10, color:'rgba(255,255,255,0.5)', marginTop:1 }}>{sub}</div>}</div>;
+  const Bar = ({ nombre, pct, val, color = '#60a5fa' }) => (
+    <div style={{ marginBottom:6 }}>
+      <div style={{ display:'flex', justifyContent:'space-between', gap:8, fontSize:11, marginBottom:2 }}><span style={{ fontWeight:700, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{nombre}</span><span style={{ color:'rgba(255,255,255,0.7)', whiteSpace:'nowrap' }}>{val}</span></div>
+      <div style={{ height:7, borderRadius:4, background:'rgba(255,255,255,0.07)', overflow:'hidden' }}><div style={{ width:`${Math.max(2, Math.min(100, pct))}%`, height:'100%', background:color, borderRadius:4 }} /></div>
+    </div>);
+  const totCal = d.porCal.Inicial + d.porCal.Intermedia + d.porCal.Premium;
+  const fmtArr = Object.entries(d.porFmt).sort((a, b) => b[1] - a[1]); const totFmt = fmtArr.reduce((a, x) => a + x[1], 0);
+  const varUlt = d.n > 1 && d.prom > 0 ? Math.round((d.ult / d.prom - 1) * 100) : null;
+  const maxTop = d.top.length ? d.top[0].f : 1;
+  return (
+    <div style={{ marginTop:10, paddingTop:8, borderTop:'1px solid rgba(255,255,255,0.12)' }}>
+      <div style={{ fontSize:12.5, fontWeight:900, color:'#dbeafe', marginBottom:8 }}>📊 Tablero del cliente</div>
+      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6 }}>
+        <Kp l="Total comprado" v={fmt(d.tot)} sub={`${d.n} compra${d.n !== 1 ? 's' : ''} · sin envío`} />
+        <Kp l="Ticket promedio" v={fmt(d.prom)} sub={varUlt === null ? 'una sola compra' : `última ${fmt(d.ult)} (${varUlt >= 0 ? '+' : ''}${varUlt}%)`} />
+        <Kp l="Compra cada" v={d.cada !== null ? `${d.cada} días` : '—'} sub={d.cada !== null ? 'en promedio' : 'una sola compra'} />
+        <Kp l="Litros comprados" v={d.litros ? gLts(d.litros) : '—'} sub="pastas y combos" />
+      </div>
+
+      <div style={tit}>Compras por mes (últimos 12)</div>
+      <div style={{ ...caja, padding:'10px 8px 6px' }}>
+        <div style={{ display:'flex', alignItems:'flex-end', gap:3, height:90 }}>
+          {d.meses.map((x, i) => (
+            <div key={i} title={`${CLI_MESES[x.m]} ${x.y}: ${fmt(x.f)} (${x.n})`} style={{ flex:1, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'flex-end', height:'100%' }}>
+              {x.n > 0 && <div style={{ fontSize:8.5, color:'rgba(255,255,255,0.7)', marginBottom:2, fontWeight:700 }}>{x.n}</div>}
+              <div style={{ width:'100%', height: x.f ? `${Math.max(4, x.f / d.max * 70)}px` : '2px', background: x.f ? 'linear-gradient(180deg,#60a5fa,#2563eb)' : 'rgba(255,255,255,0.1)', borderRadius:'3px 3px 0 0' }} />
+            </div>))}
+        </div>
+        <div style={{ display:'flex', gap:3, marginTop:4 }}>{d.meses.map((x, i) => <div key={i} style={{ flex:1, textAlign:'center', fontSize:8.5, color:'rgba(255,255,255,0.5)' }}>{CLI_MESES[x.m].slice(0, 1)}{x.m === 0 ? <><br/>{String(x.y).slice(2)}</> : null}</div>)}</div>
+        <div style={{ fontSize:9.5, color:'rgba(255,255,255,0.45)', marginTop:4 }}>Altura = importe sin envío; el número arriba = cantidad de compras.{d.antes12 ? ` Además tiene ${d.antes12} compra${d.antes12 !== 1 ? 's' : ''} de hace más de un año.` : ''}</div>
+      </div>
+
+      {d.top.length > 0 && <><div style={tit}>Qué compra</div>
+        <div style={caja}>{d.top.slice(0, 8).map(t => <Bar key={t.nombre} nombre={t.nombre} pct={t.f / maxTop * 100} val={`${t.u} × · ${fmt(t.f)}`} />)}</div></>}
+
+      {(totCal > 0 || totFmt > 0) && <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, marginTop:6 }}>
+        {totCal > 0 && <div style={caja}><div style={{ ...tit, margin:'0 0 6px' }}>Calidad</div>{['Inicial','Intermedia','Premium'].filter(k => d.porCal[k] > 0).map(k => <Bar key={k} nombre={k} pct={d.porCal[k] / totCal * 100} val={`${Math.round(d.porCal[k] / totCal * 100)}%`} color={k === 'Premium' ? '#f59e0b' : k === 'Intermedia' ? '#a78bfa' : '#34d399'} />)}</div>}
+        {totFmt > 0 && <div style={caja}><div style={{ ...tit, margin:'0 0 6px' }}>Presentación</div>{fmtArr.map(([k, v]) => <Bar key={k} nombre={k} pct={v / totFmt * 100} val={`${Math.round(v / totFmt * 100)}%`} color="#2dd4bf" />)}</div>}
+      </div>}
+    </div>
+  );
+};
+
 const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido = null }) => {
   const ROSA = '#f472b6';
   const [tab, setTab] = useState(soloClientes ? 'clientes' : 'resumen');
@@ -6095,6 +6176,7 @@ const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido 
                                   </div>
                                   {segPedAb === p.codigo && <MkPedidoCompleto p={p} verPago={esAdmin} onAbrir={onAbrirPedido} />}
                                 </div>); })}
+                            <ClienteTablero peds={o.h.peds} now={m.now} />
                             <div style={{ fontSize:10, color:'rgba(255,255,255,0.4)', marginTop:6 }}>Incluye compras con todos los vendedores. El importe de cada compra es lo cobrado (con envío). Tocá una compra para ver el pedido completo. En amarillo: compras cargadas con otro nombre o teléfono que la app tomó como el mismo cliente.</div>
                           </div>);
                       })()}
@@ -8318,7 +8400,7 @@ const ModuloDocumentos = ({ onVolver, puedeEditar = false, usuarioActual }) => {
     const cache = DOC_CACHE.get(d.path);
     return (
       <div>
-        <button onClick={() => setVer(null)} style={back}>← Documentos</button>
+        <button onClick={() => setVer(null)} style={back}>← Archivos</button>
         <div style={{ fontSize:19, fontWeight:900, marginBottom:4 }}>{d.titulo}</div>
         <div style={{ fontSize:12, color:C.tx3, marginBottom:12 }}>{d.cat} · {d.tipo === 'video' ? 'Video' : (d.tipo === 'pdf' ? 'PDF' : 'Imagen')} · actualizado el {docFecha(d.subido)}</div>
         {d.tipo === 'imagen' && <div style={{ ...s.card, padding:6, marginBottom:12 }}><img src={cache ? cache.url : docUrlPublica(d.path)} alt={d.titulo} style={{ width:'100%', borderRadius:12, display:'block' }} /></div>}
@@ -8345,7 +8427,7 @@ const ModuloDocumentos = ({ onVolver, puedeEditar = false, usuarioActual }) => {
   return (
     <div>
       <button onClick={onVolver} style={back}>🏠 Inicio</button>
-      <div style={{ fontSize:22, fontWeight:900, marginBottom:4 }}>📎 Documentos para enviar</div>
+      <div style={{ fontSize:22, fontWeight:900, marginBottom:4 }}>📎 Archivos para clientes</div>
       <div style={{ fontSize:12, color:C.tx2, marginBottom:12 }}>Listas de precios, instructivos y videos para mandarle al cliente. Tocá uno para verlo, o 📤 para mandarlo directo{puedeEditar ? '. Lo que subas acá lo ven todas las vendedoras al instante.' : '.'}</div>
 
       {puedeEditar && <>
@@ -8416,7 +8498,7 @@ const Tile = ({ icon, label, rgb, solid, onClick, badge, tag }) => {
       // 28/11/2026 (Fede): botones más bajos y texto más grande, para que los 12 entren en la pantalla del celular.
       position:'relative', width:'100%', minWidth:0, height:'clamp(86px, 23vw, 112px)', borderRadius:18, padding:'8px 10px 10px',
       display:'flex', flexDirection:'column', justifyContent:'space-between', alignItems:'stretch', textAlign:'left', cursor:'pointer', fontFamily:'inherit',
-      color: sv ? sv.tx : C.tx, fontSize:'clamp(14px, 3.9vw, 17px)', fontWeight:800, lineHeight:1.1, letterSpacing:'-0.02em',
+      color: sv ? sv.tx : C.tx, fontSize:'clamp(13px, 3.6vw, 17px)', fontWeight:800, lineHeight:1.1, letterSpacing:'-0.02em',
       background: tileFondo(c, sv), border: sv ? '1px solid rgba(255,255,255,0.42)' : `1px solid rgba(${c},0.30)`,
       backdropFilter:'blur(20px) saturate(180%)', WebkitBackdropFilter:'blur(20px) saturate(180%)', '--glow': sv ? sv.glow : c }}>
       <span style={{ alignSelf:'flex-end' }}><TileIcono icon={icon} sv={sv} size={28} /></span>
@@ -9133,10 +9215,11 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
               )}
             </div>
 
+            {/* 06/12/2026 (Fede): 5 filas (bajaron Clientes y Generador + Archivos para clientes) y más margen a los costados para iPhone chicos. */}
             {/* 28/11/2026 (Fede): admin ve una sola grilla pareja de 3 columnas × 4 filas,
                 todos los botones del mismo tamaño, ordenados por uso. */}
             {esAdmin(usuarioActual) ? (
-              <G cols={3} gap={10} style={{ marginBottom:14 }}>
+              <G cols={3} gap={9} style={{ marginBottom:14, padding:'0 6px' }}>
                 <Tile icon="📋" label={<>Nueva<br/>PRE</>} solid="te" onClick={irPreNuevo} />
                 <Tile icon="📦" label={<>Nuevo<br/>DEF</>} solid="na" onClick={irDefNuevo} />
                 <Tile icon="🚚" label={<>Entregas de<br/>pedidos</>} rgb="251,191,36" badge={noLeidasEnt} onClick={()=>setEtapa('entregas')} />
@@ -9151,23 +9234,23 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
                 <Tile icon="🧪" label={<>Fórmulas<br/>producción</>} rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />
                 <Tile icon="👥" label="Clientes" rgb="129,140,248" onClick={irClientes} />
                 <Tile icon="📝" label={<>Generar<br/>documentos</>} rgb="250,204,21" onClick={irGenerador} />
-                <Tile icon="📎" label={<>Documentos<br/>para enviar</>} rgb="45,212,191" onClick={()=>setEtapa('docs_enviar')} />
+                <Tile icon="📎" label={<>Archivos<br/>para clientes</>} rgb="45,212,191" onClick={()=>setEtapa('docs_enviar')} />
               </G>
             ) : (<>
             <TileLbl>Ventas</TileLbl>
-            <G cols={3} gap={10} style={{ marginBottom:14 }}>
+            <G cols={3} gap={9} style={{ marginBottom:14, padding:'0 6px' }}>
               <Tile icon="📋" label={<>Nueva<br/>PRE</>} solid="te" onClick={irPreNuevo} />
               <Tile icon="📦" label={<>Nuevo<br/>DEF</>} solid="na" onClick={irDefNuevo} />
               <Tile icon="🧺" label={<>Consolidado<br/>del pedido</>} rgb="111,211,190" onClick={()=>setEtapa('consolidado')} />
               {esNegocio(usuarioActual) && <Tile icon="🧪" label={<>Fórmulas<br/>producción</>} rgb={RGB.vd} onClick={()=>{ window.location.href = 'formulas-produccion.html'; }} />}
               <Tile icon="👥" label="Clientes" rgb="129,140,248" onClick={irClientes} />
               <Tile icon="📝" label={<>Generar<br/>documentos</>} rgb="250,204,21" onClick={irGenerador} />
-              <Tile icon="📎" label={<>Documentos<br/>para enviar</>} rgb="45,212,191" onClick={()=>setEtapa('docs_enviar')} />
+              <Tile icon="📎" label={<>Archivos<br/>para clientes</>} rgb="45,212,191" onClick={()=>setEtapa('docs_enviar')} />
             </G>
 
             {esNegocio(usuarioActual) && (<>
               <TileLbl>Entregas</TileLbl>
-              <G cols={3} gap={10} style={{ marginBottom:14 }}>
+              <G cols={3} gap={9} style={{ marginBottom:14, padding:'0 6px' }}>
                 <Tile icon="🚚" label={<>Entregas de<br/>pedidos</>} rgb="251,191,36" badge={noLeidasEnt} onClick={()=>setEtapa('entregas')} />
                 <Tile icon="🛵" label={<>Liquidación<br/>Flex</>} rgb={RGB.na} onClick={()=>setEtapa('liquidacion_flex')} />
                 <Tile icon="🏷️" label={<>Lista de<br/>precios</>} rgb="250,204,21" onClick={()=>setEtapa('lista_precios')} />

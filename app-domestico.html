@@ -239,16 +239,17 @@ const { useState, useCallback, useEffect } = React;
 // DATOS
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// 06/12/2026 (Fede): nuevas listas de pastas. Precios = precio promo (15% OFF) s/IVA de la lista.
 const PRECIOS = {
-  jabon:       { 50: { Inicial: 23001, Intermedia: 25366, Premium: 27731 }, 200: { Inicial: 87268, Intermedia: 96728, Premium: 106188 } },
-  suavizante:  { 50: { Inicial: 24772, Intermedia: 25954, Premium: 27731 }, 200: { Inicial: 94363, Intermedia: 99330, Premium: 106425 } },
-  detergente:  { 50: { Inicial: 24662, Intermedia: 27755, Premium: 31464 }, 200: { Inicial: 93955, Intermedia: 106070, Premium: 120905 } },
-  lavandina:   { 50: 4250, 200: 13975 },
-  desodorante: { 50: 4250, 200: 13975 },
+  jabon:       { 50: { Inicial: 24375, Intermedia: 26885, Premium: 29395 }, 200: { Inicial: 92482, Intermedia: 102520, Premium: 112558 } },
+  suavizante:  { 50: { Inicial: 26360, Intermedia: 26818, Premium: 29500 }, 200: { Inicial: 100412, Intermedia: 102482, Premium: 113213 } },
+  detergente:  { 50: { Inicial: 26236, Intermedia: 28762, Premium: 33349 }, 200: { Inicial: 99952, Intermedia: 109424, Premium: 128150 } },
+  lavandina:   { 50: 4503, 200: 14824 },
+  desodorante: { 50: 4560, 200: 14995 },
 };
 const PRECIOS_COMBOS = {
-  50:  { Inicial: 77924,  Intermedia: 83842,  Premium: 90937  },
-  200: { Inicial: 283679, Intermedia: 312180, Premium: 353568 },
+  50:  { Inicial: 79526,  Intermedia: 88855,  Premium: 96244  },
+  200: { Inicial: 298678, Intermedia: 328081, Premium: 373559 },
 };
 // 16/10/2026 (Fede): COMBO 20 PROMOCIONAL. Solo calidad Premium, 20 L por producto: jabón, suavizante,
 // detergente, lavandina y desodorante de piso (1 unidad de 200 cc, una sola fragancia). No se fracciona,
@@ -6387,7 +6388,25 @@ const lpAplicarV4 = lista => {
   });
   return { lista: out, cambios };
 };
-const lpMigrar = lista => { const a = lpAplicarV2(lista); const b = lpAplicarV3(a.lista); const c = lpAplicarV4(b.lista); const m = new Map(); a.cambios.concat(b.cambios, c.cambios).forEach(p => m.set(p.id, c.lista.find(x => x.id === p.id) || p)); return { lista: c.lista, cambios: [...m.values()] }; };
+// 06/12/2026 (Fede): nueva lista de Productos complementarios (precio promo 15% OFF s/IVA). Se aplica una sola vez;
+// si el admin lo edita después, manda lo suyo.
+const LP_V5_PRECIOS = {
+  'perfumina-10': 19402.43, 'perfumina-25': 45699.73,
+  'shampoo-auto-sil-50': 33169.17, 'shampoo-auto-silteflon-50': 35910.05,
+  'lavandina-color-25': 16135.10, 'lavandina-color-50': 25817.02,
+  'lavandina-blanca-25': 15206.80, 'lavandina-blanca-50': 24359.14,
+  'desengrasante-25': 79497.19, 'desengrasante-50': 131581.56,
+  'jabon-manos-50': 32418.77,
+};
+const lpAplicarV5 = lista => {
+  const cambios = [];
+  const out = lista.map(p => {
+    if (!(p.id in LP_V5_PRECIOS) || (Number(p.migr) || 0) >= 5) return p;
+    const n = { ...p, escalas: lpE(1, LP_V5_PRECIOS[p.id]), migr: 5 }; cambios.push(n); return n;
+  });
+  return { lista: out, cambios };
+};
+const lpMigrar = lista => { const a = lpAplicarV2(lista); const b = lpAplicarV3(a.lista); const c = lpAplicarV4(b.lista); const d = lpAplicarV5(c.lista); const m = new Map(); a.cambios.concat(b.cambios, c.cambios, d.cambios).forEach(p => m.set(p.id, d.lista.find(x => x.id === p.id) || p)); return { lista: d.lista, cambios: [...m.values()] }; };
 const LP_SEED = lpMigrar(LP_SEED_V1).lista;
 
 // Números en formato argentino: "18.433,69" → 18433.69 · "1.500" → 1500 · "2,5" → 2.5 · "0.5" → 0.5

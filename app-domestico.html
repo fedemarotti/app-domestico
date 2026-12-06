@@ -8124,7 +8124,7 @@ const docNombreArchivo = d => {
 };
 const docBajar = async d => {
   if (DOC_CACHE.has(d.path)) return DOC_CACHE.get(d.path);
-  const r = await fetch(docUrlPublica(d.path), { cache: 'no-store' });
+  const r = await fetch(docUrlPublica(d.path)); // usa la caché del navegador: cada archivo tiene ruta única, así no se gasta tráfico de Supabase
   if (!r.ok) throw new Error('No se pudo bajar el archivo (' + r.status + ')');
   const blob = await r.blob();
   const v = { blob, url: URL.createObjectURL(blob) };
@@ -8271,7 +8271,7 @@ const ModuloDocumentos = ({ onVolver, puedeEditar = false, usuarioActual }) => {
         setOcupado(`Subiendo ${i + 1} de ${subida.files.length}…`);
         const id = 'd-' + Date.now().toString(36) + '-' + uid();
         const path = `${id}/${docNombreSeguro(f.name)}`;
-        const up = await supaClient.storage.from(DOC_BUCKET).upload(path, f, { contentType: f.type || (docTipoDe(f) === 'pdf' ? 'application/pdf' : 'image/jpeg'), upsert: false });
+        const up = await supaClient.storage.from(DOC_BUCKET).upload(path, f, { contentType: f.type || (docTipoDe(f) === 'pdf' ? 'application/pdf' : 'image/jpeg'), upsert: false, cacheControl: '31536000' });
         if (up.error) throw new Error(up.error.message);
         await docGuardar({ id, orden: ++orden, titulo: docEsc(subida.titulos[i]) || f.name, cat: catF, tipo: docTipoDe(f), path, nombre: f.name, mime: f.type, bytes: f.size, subido: Date.now(), subidoPor: usuarioActual?.email || '' });
       }
@@ -8300,7 +8300,7 @@ const ModuloDocumentos = ({ onVolver, puedeEditar = false, usuarioActual }) => {
     try {
       setOcupado('Subiendo…');
       const path = `${edit.id}/${Date.now().toString(36)}-${docNombreSeguro(f.name)}`;
-      const up = await supaClient.storage.from(DOC_BUCKET).upload(path, f, { contentType: f.type || (tipo === 'pdf' ? 'application/pdf' : 'image/jpeg'), upsert: false });
+      const up = await supaClient.storage.from(DOC_BUCKET).upload(path, f, { contentType: f.type || (tipo === 'pdf' ? 'application/pdf' : 'image/jpeg'), upsert: false, cacheControl: '31536000' });
       if (up.error) throw new Error(up.error.message);
       const viejo = edit.path;
       const nuevo = { ...edit, tipo, path, nombre: f.name, mime: f.type, bytes: f.size, subido: Date.now(), subidoPor: usuarioActual?.email || '' };

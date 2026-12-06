@@ -5291,6 +5291,9 @@ const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido 
     defs.forEach(p => { const i = tipoDe[p.codigo]; if (!i) return; const k = i.cid; if (!segM[k]) segM[k] = { cid: k, h: hist[k], nPer: 0, fPer: 0, nuevo: false, us: new Set() };
       const o = segM[k]; o.nPer += 1; o.fPer += mkNeto(p); if (i.t === 'nuevo') o.nuevo = true; o.us.add(mkUser(p)); });
     const seguimiento = Object.values(segM).map(o => ({ ...o, tipo: o.nuevo ? 'nuevo' : 'recurrente', us: [...o.us] }));
+    // 06/12/2026 (Fede): el buscador de Clientes busca en TODOS los clientes, de cualquier fecha (no solo los del período).
+    const todosCli = Object.keys(hist).map(k => segM[k] ? { ...segM[k], tipo: segM[k].nuevo ? 'nuevo' : 'recurrente', us: [...segM[k].us] }
+      : { cid: k, h: hist[k], nPer: 0, fPer: 0, tipo: hist[k].n > 1 ? 'recurrente' : 'nuevo', us: [hist[k].u] });
     const nuevos = [...clavesR].filter(k => enR(cli[k].primera)).length;
     const todos = Object.values(cli);
     const conRecompra = todos.filter(o => o.n > 1).length;
@@ -5305,7 +5308,7 @@ const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido 
     return { now, defs, defsPrev, presR, presPrev, defDePre, tot, totPrev, porUser, evoArr, evoMax, porSemana, abiertas, abiertasR, provArr, estimadas,
       topProd, porCal, porFmt, fCombo, fIndiv, fManual, litros, nuevos, recurrentes: clavesR.size - nuevos, clientesTot: todos.length, conRecompra,
       tasaRecompra: todos.length ? Math.round(conRecompra / todos.length * 100) : null, inactivos, heat, heatMax, porDiaSem, porMod, usuariosConDatos, preByCod,
-      tipoDe, tp, tpPrev, seguimiento };
+      tipoDe, tp, tpPrev, seguimiento, todosCli };
   }, [pedidos, rango, sync, sel, diasInactivo]);
 
   // ── Operación (antes en GESTIÓN): pendientes de entrega de los usuarios elegidos, DEF desde el 28/09/2026 ──
@@ -6124,9 +6127,13 @@ const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido 
           </div>
 
           {(() => {
-            const q = mkNorm(segQ);
-            let lista = m.seguimiento.filter(o => segFiltro === 'todos' || o.tipo === segFiltro)
-              .filter(o => !q || mkNorm(o.h.c?.nombre).includes(q) || mkTel(o.h.c).includes(segQ.replace(/\D/g, '') || '§'));
+            // Búsqueda flexible: cada palabra tiene que aparecer en el nombre (cualquier orden, sin tildes, parcial)
+            // o los números en el teléfono. Con algo escrito busca en todos los clientes, de cualquier fecha.
+            const q = mkNorm(segQ), palabras = q.split(' ').filter(Boolean), dig = segQ.replace(/\D/g, '');
+            const coincide = o => { const nom = mkNorm(o.h.c?.nombre); const tel = mkTel(o.h.c);
+              return (palabras.length && palabras.every(w => nom.includes(w))) || (dig.length >= 3 && tel.includes(dig)); };
+            let lista = (q ? m.todosCli : m.seguimiento).filter(o => segFiltro === 'todos' || o.tipo === segFiltro)
+              .filter(o => !q || coincide(o));
             lista = [...lista].sort(segOrden === 'antigua' ? (a, b) => a.h.ultima - b.h.ultima : segOrden === 'compras' ? (a, b) => b.h.n - a.h.n || b.h.ultima - a.h.ultima
               : segOrden === 'total' ? (a, b) => b.h.tot - a.h.tot : (a, b) => b.h.ultima - a.h.ultima);
             const cuenta = k => m.seguimiento.filter(o => k === 'todos' || o.tipo === k).length;
@@ -6143,7 +6150,8 @@ const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido 
                   <span style={{ fontSize:10, fontWeight:800, color:'rgba(255,255,255,0.45)', textTransform:'uppercase' }}>Ordenar:</span>
                   {[['ultima','Última compra ↓'], ['antigua','Hace más tiempo'], ['compras','Más compras'], ['total','Más facturado']].map(([k, l]) => <button key={k} onClick={() => setSegOrden(k)} style={pill(segOrden === k)}>{l}</button>)}
                 </div>
-                <input value={segQ} onChange={e => setSegQ(e.target.value)} placeholder="Buscar por nombre o teléfono…" style={{ ...s.inp, padding:'9px 12px', fontSize:13, marginBottom:10 }} />
+                <input value={segQ} onChange={e => setSegQ(e.target.value)} placeholder="Buscar por nombre o teléfono…" style={{ ...s.inp, padding:'9px 12px', fontSize:13, marginBottom: segQ ? 4 : 10 }} />
+                {segQ && <div style={{ fontSize:10.5, color:'#a5b4fc', marginBottom:10 }}>🔎 Buscando en todos los clientes, de cualquier fecha ({lista.length} encontrado{lista.length !== 1 ? 's' : ''}).</div>}
                 {lista.length === 0 ? vacio('No hay clientes con ese filtro en el período.') :
                   lista.slice(0, 300).map(o => { const abierto = segAbierto === o.cid; return (
                     <div key={'sg' + o.cid}>

@@ -5165,6 +5165,69 @@ const ClienteTablero = ({ peds = [], now = Date.now() }) => {
   );
 };
 
+// ── Clientes para vendedoras (07/12/2026, Fede) ──
+// Solo para ubicar al cliente: buscador, nuevo/recurrente, datos de contacto, WhatsApp y las últimas 3 compras.
+// Sin información de ventas agregada (totales, tablero, inactivos, períodos, Excel, quién vendió): eso queda para admin y negocio.
+const ClientesVendedor = ({ onAbrirPedido, onNuevoPedido }) => {
+  const [pedidos, setPedidos] = useState(null);
+  const [q, setQ] = useState('');
+  const [abierto, setAbierto] = useState(null);
+  useEffect(() => { listLS().then(arr => setPedidos(Array.isArray(arr) ? arr : [])); }, []);
+  const clientes = React.useMemo(() => {
+    if (!pedidos) return null;
+    const defs = pedidos.filter(p => p.tipo === 'DEF');
+    const tipoDe = mkClasificarClientes(defs);
+    const h = {};
+    defs.forEach(p => { const i = tipoDe[p.codigo]; if (!i) return; const k = i.cid;
+      if (!h[k]) h[k] = { cid: k, n: 0, ultima: 0, c: p.cliente, peds: [] };
+      const o = h[k]; o.n += 1; o.peds.push(p); if ((p.ts || 0) >= o.ultima) { o.ultima = p.ts || 0; o.c = p.cliente || o.c; } });
+    return Object.values(h).sort((a, b) => b.ultima - a.ultima);
+  }, [pedidos]);
+  const qn = mkNorm(q), palabras = qn.split(' ').filter(Boolean), dig = q.replace(/\D/g, '');
+  const buscando = qn.length >= 2 || dig.length >= 3;
+  const lista = !clientes ? [] : buscando
+    ? clientes.filter(o => { const nom = mkNorm(o.c?.nombre); return (palabras.length && palabras.every(w => nom.includes(w))) || (dig.length >= 3 && mkTel(o.c).includes(dig)); })
+    : clientes.slice(0, 10);
+  const card = { background:'rgba(255,255,255,0.05)', border:'1px solid rgba(255,255,255,0.10)', borderRadius:14, padding:'11px 13px', marginBottom:8 };
+  const dato = (l, v) => v ? <div style={{ display:'flex', gap:8, fontSize:12.5, padding:'3px 0' }}><span style={{ color:C.tx3, minWidth:78, fontWeight:700 }}>{l}</span><span style={{ fontWeight:700, overflowWrap:'anywhere' }}>{v}</span></div> : null;
+  return (
+    <div>
+      <div style={{ fontSize:22, fontWeight:900, marginBottom:4 }}>👥 <span style={{ color:'#a5b4fc' }}>CLIENTES</span></div>
+      <div style={{ fontSize:12, color:C.tx2, marginBottom:12 }}>Buscá al cliente para ver sus datos, si es nuevo o recurrente y sus últimas compras.</div>
+      <input value={q} onChange={e => { setQ(e.target.value); setAbierto(null); }} placeholder="Buscar por nombre, apellido o teléfono…" style={{ ...s.inp, marginBottom:6 }} autoComplete="off" />
+      <div style={{ fontSize:10.5, color:C.tx3, marginBottom:12 }}>{!clientes ? 'Cargando clientes…' : buscando ? `${lista.length} encontrado${lista.length !== 1 ? 's' : ''}` : 'Últimos clientes que compraron. Escribí para buscar en todos.'}</div>
+      {clientes && buscando && lista.length === 0 && <div style={{ ...card, textAlign:'center', color:C.tx2, fontSize:13 }}>No se encontró ningún cliente con eso.</div>}
+      {lista.slice(0, 60).map(o => {
+        const ab = abierto === o.cid; const c = o.c || {}; const wa = mkWaLink(c);
+        const ult = [...o.peds].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 3);
+        return (
+          <div key={o.cid} style={{ ...card, borderColor: ab ? 'rgba(129,140,248,0.55)' : 'rgba(255,255,255,0.10)' }}>
+            <div onClick={() => setAbierto(ab ? null : o.cid)} style={{ cursor:'pointer' }}>
+              <div style={{ display:'flex', gap:6, alignItems:'center', flexWrap:'wrap', fontWeight:800, fontSize:14 }}>{ab ? '▾' : '▸'} {c.nombre || c.telefono || 'Sin nombre'} <MkBadgeTipo info={{ t: o.n > 1 ? 'recurrente' : 'nuevo', n: o.n }} chico /></div>
+              <div style={{ fontSize:11.5, color:C.tx2, marginTop:3 }}>{[c.telefono, (c.localidad || '').toUpperCase()].filter(Boolean).join(' · ')}{o.ultima ? ` · última compra ${fmtFechaDDMMAAAA(o.ultima)}` : ''}</div>
+            </div>
+            {ab && <div style={{ marginTop:10, paddingTop:10, borderTop:'1px solid rgba(255,255,255,0.10)' }}>
+              {dato('Teléfono', c.telefono)}{dato('DNI / CUIT', c.dni || c.cuit)}{dato('Email', c.email)}
+              {dato('Dirección', c.direccion)}{dato('Localidad', c.localidad)}{dato('Ciudad', c.ciudad)}{dato('Provincia', c.provincia)}{dato('CP', c.cp)}
+              {dato('Datos extra', c.datoExtra || c.observaciones)}
+              <div style={{ display:'grid', gridTemplateColumns: wa && onNuevoPedido ? '1fr 1fr' : '1fr', gap:8, margin:'10px 0' }}>
+                {wa && <a href={wa} target="_blank" rel="noopener noreferrer" style={{ ...glassBtn('37,211,102', { pad:'11px 10px', size:13.5, weight:800 }), textAlign:'center', textDecoration:'none', color:'#4ade80', display:'block' }}>💬 WhatsApp</a>}
+                {onNuevoPedido && <button onClick={() => onNuevoPedido(c)} style={glassBtn(RGB.na, { pad:'11px 10px', size:13.5, weight:800 })}>📋 Nueva PRE</button>}
+              </div>
+              <div style={{ fontSize:10.5, fontWeight:800, color:'#bfdbfe', textTransform:'uppercase', letterSpacing:'0.08em', margin:'4px 0 6px' }}>Últimas compras</div>
+              {ult.map(p => (
+                <div key={p.codigo} onClick={() => onAbrirPedido && onAbrirPedido(p)} style={{ padding:'7px 9px', borderRadius:10, background:'rgba(0,0,0,0.2)', marginBottom:6, cursor: onAbrirPedido ? 'pointer' : 'default' }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', gap:8, fontSize:12, fontWeight:800 }}><span>{fmtFechaDDMMAAAA(p.ts)} · {p.codigo}</span><span>{fmt(gTotal(p))}</span></div>
+                  <div style={{ fontSize:11, color:C.tx2, marginTop:2, lineHeight:1.35 }}>{mkItemsTxt(p) || 'Sin detalle'}</div>
+                </div>))}
+              {onAbrirPedido && <div style={{ fontSize:10, color:C.tx3 }}>Tocá una compra para ver el pedido completo.</div>}
+            </div>}
+          </div>);
+      })}
+    </div>
+  );
+};
+
 const ModuloMarketing = ({ esAdmin = false, soloClientes = false, onAbrirPedido = null }) => {
   const ROSA = '#f472b6';
   const [tab, setTab] = useState(soloClientes ? 'clientes' : 'resumen');
@@ -9290,7 +9353,10 @@ const App = ({ usuarioActual, onCerrarSesion } = {}) => {
         {etapa==='clientes' && (
           <div>
             <button onClick={irInicio} style={{ padding:'8px 14px', background:'rgba(255,255,255,0.06)', color:'#fff', border:'1px solid rgba(255,255,255,0.15)', borderRadius:8, fontWeight:700, fontSize:13, cursor:'pointer', marginBottom:12, fontFamily:'inherit' }}>← Inicio</button>
-            <ModuloMarketing soloClientes esAdmin={esAdmin(usuarioActual)} onAbrirPedido={(p)=>{ setPedidoVer(p); setPedidoVerOrigen('clientes'); setEtapa('ver_pedido'); }} />
+            {/* 07/12/2026 (Fede): las vendedoras ven solo el buscador de clientes (sin información de ventas). Admin y negocio, la pantalla completa. */}
+            {(esAdmin(usuarioActual) || esNegocio(usuarioActual))
+              ? <ModuloMarketing soloClientes esAdmin={esAdmin(usuarioActual)} onAbrirPedido={(p)=>{ setPedidoVer(p); setPedidoVerOrigen('clientes'); setEtapa('ver_pedido'); }} />
+              : <ClientesVendedor onAbrirPedido={(p)=>{ setPedidoVer(p); setPedidoVerOrigen('clientes'); setEtapa('ver_pedido'); }} onNuevoPedido={nuevoPedidoDesdeCli} />}
           </div>
         )}
 

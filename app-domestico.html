@@ -10809,7 +10809,9 @@ async function pdfGenerarInforme(el) {
     for (let i = 0; i < tramos.length; i++) {
       const [a, b] = tramos[i];
       ventana.style.height = (b - a) + 'px'; clon.style.marginTop = (-a) + 'px';
-      const canvas = await window.html2canvas(ventana, { scale: escala, backgroundColor: '#ffffff', useCORS: true, logging: false, width: W, height: b - a, windowWidth: W });
+      // 15/12/2026: sin windowWidth: W. En el celular la altura se mide con los estilos de pantalla angosta; si html2canvas
+      // dibujaba como pantalla de 1000 px, las filas quedaban más altas que lo medido y la última hoja salía cortada.
+      const canvas = await window.html2canvas(ventana, { scale: escala, backgroundColor: '#ffffff', useCORS: true, logging: false, width: W, height: b - a, windowHeight: Math.max(window.innerHeight, H + 200), scrollX: 0, scrollY: 0 });
       if (i > 0) pdf.addPage();
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', MARGEN, MARGEN, anchoMM, (b - a) * anchoMM / W);
       pdf.setFontSize(8); pdf.setTextColor(120);
@@ -10819,8 +10821,10 @@ async function pdfGenerarInforme(el) {
     return pdf.output('blob');
   } finally { host.remove(); }
 }
+// 15/12/2026 (Fede): en la compu el menú Compartir del sistema no siempre ofrece WhatsApp → se descarga el PDF.
+const pdfEsMovil = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent || '') && window.innerWidth < 1100);
 async function pdfCompartir(file) {
-  if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+  if (pdfEsMovil() && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
     await navigator.share({ files: [file], title: file.name.replace(/\.pdf$/, '') });
     return;
   }
@@ -10834,7 +10838,7 @@ function BotonPDF({ titulo, colores }) {
   const [archivo, setArchivo] = React.useState(null);
   const [error, setError] = React.useState('');
   const enviar = async (f) => {
-    try { await pdfCompartir(f); setEstado('listo'); setArchivo(null); }
+    try { await pdfCompartir(f); setArchivo(null); if (pdfEsMovil()) setEstado('listo'); else { setEstado('descargado'); setTimeout(() => setEstado(e => e === 'descargado' ? 'listo' : e), 9000); } }
     catch (e) {
       if (e && e.name === 'AbortError') { setEstado('listo'); setArchivo(null); return; }
       // iPhone a veces exige un segundo toque después de generar el PDF
@@ -10859,6 +10863,7 @@ function BotonPDF({ titulo, colores }) {
     <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
       <button onClick={onClick} disabled={estado === 'generando'} style={{ padding:'10px 16px', background: estado === 'enviar' ? 'linear-gradient(135deg,#86efac,#22c55e)' : (colores?.bg || 'linear-gradient(135deg,#bbf7d0,#4ade80)'), color: colores?.fg || '#14532d', border:'none', borderRadius:8, fontWeight:800, fontSize:13, cursor: estado === 'generando' ? 'wait' : 'pointer', opacity: estado === 'generando' ? 0.75 : 1 }}>{txt}</button>
       {estado === 'error' && <div style={{ fontSize:11, color:'#fca5a5', maxWidth:260 }}>{error}</div>}
+      {estado === 'descargado' && <div style={{ fontSize:11.5, color:'#4ade80', fontWeight:700, maxWidth:280 }}>✓ PDF descargado (carpeta Descargas). Arrastralo al chat de WhatsApp para enviarlo.</div>}
     </div>
   );
 }

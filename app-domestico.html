@@ -2087,8 +2087,28 @@ const ResumenItemDEF = ({ det, itemPRE }) => {
   return <div style={{ fontSize:12, color:'rgba(255,255,255,0.55)', marginTop:3 }}>{partes.join(' · ')}</div>;
 };
 
+// 16/12/2026 (Fede): la etiqueta del interior dice el transporte que elige quien la genera (Vía Cargo o Andreani).
+function elegirTransporteEtiq() {
+  return new Promise(resolve => {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:20px;';
+    const bt = (txt, bg) => `<button data-v="${txt}" style="display:block;width:100%;margin-top:10px;padding:14px;border:none;border-radius:10px;font-size:16px;font-weight:800;color:#fff;background:${bg};cursor:pointer;">${txt}</button>`;
+    ov.innerHTML = `<div style="background:#1e293b;color:#fff;border-radius:14px;padding:20px;max-width:340px;width:100%;font-family:Arial;box-shadow:0 10px 40px rgba(0,0,0,0.5);">
+      <div style="font-size:16px;font-weight:800;">🚚 ¿Por qué transporte sale?</div>
+      <div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:4px;">Se imprime en la etiqueta del interior.</div>
+      ${bt('Vía Cargo', '#7c3aed')}${bt('Andreani', '#dc2626')}
+      <button data-v="" style="display:block;width:100%;margin-top:12px;padding:10px;border:1px solid rgba(255,255,255,0.25);border-radius:10px;background:none;color:rgba(255,255,255,0.7);font-size:13px;cursor:pointer;">Cancelar</button></div>`;
+    ov.addEventListener('click', e => { const b = e.target.closest('button'); if (!b && e.target !== ov) return; ov.remove(); resolve(b ? b.dataset.v : ''); });
+    document.body.appendChild(ov);
+  });
+}
 function imprimirPedido(pedido, solo=null) {
   if (!pedido) return;
+  const ex0 = pedido.extras || {};
+  if (ex0.esInterior && !ex0.retiraLocal && (solo === null || solo === 'etiq') && !pedido.__transporteElegido) {
+    elegirTransporteEtiq().then(t => { if (t) imprimirPedido({ ...pedido, __transporteElegido: t }, solo); });
+    return;
+  }
   try {
     const { codigo, envases:env, zonaEnvio } = pedido;
     const fecha = String(pedido.fecha || '');
@@ -2435,7 +2455,9 @@ function imprimirPedido(pedido, solo=null) {
       <style>@media print{@page{size:A4 portrait;margin:20mm 35mm;}}</style></div>`;
 
     // ── ETIQUETA (bultos prominente) ──────────────────────────────────────────
-    const tipoEnvioEtiq = esR ? 'RETIRA EN PLANTA' : esI ? 'INTERIOR DEL PAÍS — VÍA CARGO / ANDREANI' : `ENVÍO FLEX AMBA — ${cliente.localidad||ex.localidad||''}`;
+    const tipoEnvioEtiq = esR ? 'RETIRA EN PLANTA'
+      : esI ? `<div style="font-size:9px;font-weight:700;opacity:0.85;letter-spacing:1px;">INTERIOR DEL PAÍS</div>${(pedido.__transporteElegido || 'Vía Cargo / Andreani').toUpperCase()}${cliente.provincia ? ' — ' + String(cliente.provincia).toUpperCase() : ''}`
+      : `ENVÍO FLEX AMBA — ${cliente.localidad||ex.localidad||''}`;
     const colorEnvio = esR ? '#0d5c3a' : esI ? '#7c3aed' : '#0284c7';
     let htmlEtiq = `<div style="width:100mm;height:150mm;max-height:150mm;overflow:hidden;background:#fff;color:#1e293b;font-family:Arial;padding:7mm;box-sizing:border-box;display:flex;flex-direction:column;page-break-inside:avoid;page-break-after:avoid;">
       <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:6px;border-bottom:4px solid #0d5c3a;padding-bottom:2.5mm;margin-bottom:3mm;">
@@ -2467,9 +2489,7 @@ function imprimirPedido(pedido, solo=null) {
       <div style="background:#0d5c3a;color:#fff;border-radius:6px;padding:10px 12px;text-align:center;margin:5mm 0 3mm;">
         <div style="font-size:22px;font-weight:900;letter-spacing:1px;">${bultoPalabra}</div>
       </div>
-      ${dCajas>0?`<div style="margin-top:4mm;padding:6px 10px;border:2px solid #0284c7;border-radius:6px;text-align:center;">
-        <div style="font-size:11px;font-weight:900;text-transform:uppercase;color:#0284c7;line-height:1.5;">📦 ${precioCajaDe(ex)>0?'EN CAJAS':'EN CAJAS SIN CARGO'}: ${dCajas} CAJA${dCajas!==1?'S':''}${dBaldes>0?` + ${dBaldes} BALDE${dBaldes!==1?'S':''}`:''}</div>
-      </div>`:''}${dC20>0?`<div style="margin-top:3mm;padding:6px 10px;border:2px solid #0284c7;border-radius:6px;text-align:center;">
+      ${'' /* 16/12/2026 (Fede): la etiqueta ya no muestra el recuadro de cajas */}${dC20>0?`<div style="margin-top:3mm;padding:6px 10px;border:2px solid #0284c7;border-radius:6px;text-align:center;">
         <div style="font-size:11px;font-weight:900;text-transform:uppercase;color:#0284c7;line-height:1.5;">📦 COMBO 20 EN CAJA: ${dC20} CAJA${dC20!==1?'S':''}</div>
       </div>`:''}${dBaldes===0&&dCajas===0&&!soloC20?`<div style="margin-top:4mm;padding:6px 10px;border:2px solid #b45309;border-radius:6px;text-align:center;">
         <div style="font-size:11px;font-weight:900;text-transform:uppercase;color:#b45309;line-height:1.5;">🛍️ SIN ENVASE — SE ENTREGA EN BOLSAS<br/>POR ELECCIÓN DEL CLIENTE.</div>
@@ -8650,7 +8670,7 @@ const GD_CALIDADES = ['Inicial','Intermedia','Premium'];
 const gdLimpio = v => String(v ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 const gdCodigoNuevo = () => { const d = new Date(); const p = n => String(n).padStart(2,'0'); return `MAN${p(d.getDate())}${p(d.getMonth()+1)}${p(d.getHours())}${p(d.getMinutes())}`; };
 const gdClienteVacio = () => ({ nombre:'', dni:'', telefono:'', email:'', direccion:'', localidad:'', ciudad:'', provincia:'', cp:'', datoExtra:'', observaciones:'' });
-const gdFormVacio = () => ({ codigo:gdCodigoNuevo(), fecha:new Date().toLocaleString('es-AR'), cliente:gdClienteVacio(), modalidad:'flex', bultos:1, zona:'', envio:'', baldes:0, cajas:0, items:[], totalManual:'' });
+const gdFormVacio = () => ({ codigo:gdCodigoNuevo(), fecha:new Date().toLocaleString('es-AR'), cliente:gdClienteVacio(), modalidad:'flex', bultos:'', zona:'', envio:'', baldes:0, cajas:0, items:[], totalManual:'' });
 const gdPrecioSugerido = (tipo, cantidad, calidad) => {
   const t = PRECIOS[tipo]; if (!t) return '';
   const v = (tipo==='lavandina'||tipo==='desodorante') ? t[cantidad] : (t[cantidad] || {})[calidad];
@@ -8775,6 +8795,7 @@ const GeneradorDocumentos = ({ pedidos, onVolver }) => {
     if (!nTild) return alert('Tildá arriba qué documentos querés.');
     if (!gdLimpio(m.cliente.nombre)) return alert('Falta el nombre del cliente.');
     if (pide.productos && !m.items.length) return alert('Agregá al menos un producto.');
+    if (pide.bultos && !(parseInt(m.bultos) >= 1)) return alert('Poné la cantidad de bultos.'); // 16/12/2026: el operador la carga siempre a mano
     gdGenerarTildados(gdArmarPedido(m), tild);
   };
 
@@ -8914,7 +8935,7 @@ const GeneradorDocumentos = ({ pedidos, onVolver }) => {
                 </div>
               )}
               <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
-                {pide.bultos && <div><label style={lblC}>Bultos</label><input type="number" min="1" inputMode="numeric" value={m.bultos} onChange={e => setF('bultos', e.target.value)} style={inpC} /></div>}
+                {pide.bultos && <div><label style={lblC}>Cantidad de bultos *</label><input type="number" min="1" inputMode="numeric" placeholder="1, 2, 3…" value={m.bultos} onChange={e => setF('bultos', e.target.value)} style={inpC} /></div>}
                 {pide.precios && m.modalidad === 'flex' && (
                   <div><label style={lblC}>Zona Flex</label>
                     {selBox(m.zona, e => { const z = ZONAS_ENVIO.find(x => x.zona === e.target.value); setM(prev => ({ ...prev, zona: e.target.value, envio: z ? String(z.precio * Math.max(1, parseInt(prev.bultos) || 1)) : prev.envio })); },
